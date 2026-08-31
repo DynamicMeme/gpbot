@@ -1,0 +1,11 @@
+.git
+.gitignore
+.venv
+venv/
+__pycache__/
+*.pyc
+.env
+data/schedules.json
+audio_files/*
+!audio_files/.gitkeep
+README.md
