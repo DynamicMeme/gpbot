@@ -2,7 +2,9 @@
 __pycache__/
 *.pyc
 data/schedules.json
+data/location.json
 audio_files/*
 !audio_files/.gitkeep
 venv/
 .venv/
+tailscale-state/

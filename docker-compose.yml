@@ -1,8 +1,30 @@
 services:
+  # Tailscale sidecar: gives the gpbot container a private tailnet IP so
+  # your phone can reach its location-ingest endpoint from anywhere,
+  # without opening any ports to the LAN or the public internet.
+  ts-gpbot:
+    image: tailscale/tailscale:latest
+    container_name: ts-gpbot
+    hostname: gpbot
+    environment:
+      - TS_AUTHKEY=${TS_AUTHKEY}
+      - TS_STATE_DIR=/var/lib/tailscale
+    volumes:
+      - ./tailscale-state:/var/lib/tailscale
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    restart: unless-stopped
+
   gpbot:
     build: .
     image: gpbot:latest
     container_name: gpbot
+    network_mode: service:ts-gpbot
+    depends_on:
+      - ts-gpbot
     restart: unless-stopped
     env_file:
       - .env

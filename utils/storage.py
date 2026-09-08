@@ -1,6 +1,6 @@
-"""JSON-backed storage for scheduled posts and audio schedules.
+"""JSON-backed storage for scheduled posts, audio schedules, and last known location.
 
-Data shape:
+Data shape (schedules.json):
 {
   "<guild_id>": {
     "posts": [ {id, name, channel_id, message, frequency, day_of_week, time, last_run_date}, ... ],
@@ -8,15 +8,20 @@ Data shape:
   }
 }
 
-All reads/writes go through a single asyncio.Lock so the scheduler loop and
+location.json is a single record: {lat, lon, accuracy, received_at}.
+
+All reads/writes go through an asyncio.Lock so the scheduler loop and
 slash-command handlers never race on the file.
 """
 import asyncio
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 DATA_PATH = Path(__file__).resolve().parent.parent / "data" / "schedules.json"
+LOCATION_PATH = Path(__file__).resolve().parent.parent / "data" / "location.json"
 _lock = asyncio.Lock()
+_location_lock = asyncio.Lock()
 
 
 def _read() -> dict:
@@ -89,3 +94,27 @@ async def mark_last_run(guild_id: int, kind: str, item_id: str, date_str: str) -
                 item["last_run_date"] = date_str
                 break
         _write(data)
+
+
+async def set_last_location(lat: float, lon: float, accuracy: float | None) -> None:
+    record = {
+        "lat": lat,
+        "lon": lon,
+        "accuracy": accuracy,
+        "received_at": datetime.now(timezone.utc).isoformat(),
+    }
+    async with _location_lock:
+        LOCATION_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = LOCATION_PATH.with_suffix(".json.tmp")
+        with tmp_path.open("w", encoding="utf-8") as f:
+            json.dump(record, f, indent=2)
+        tmp_path.replace(LOCATION_PATH)
+
+
+async def get_last_location() -> dict | None:
+    async with _location_lock:
+        if not LOCATION_PATH.exists():
+            return None
+        with LOCATION_PATH.open("r", encoding="utf-8") as f:
+            content = f.read().strip()
+            return json.loads(content) if content else None

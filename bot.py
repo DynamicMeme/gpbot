@@ -24,6 +24,7 @@ EXTENSIONS = (
     "cogs.post_schedule",
     "cogs.audio_schedule",
     "cogs.scheduler",
+    "cogs.location",
 )
 
 
