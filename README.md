@@ -1,20 +1,22 @@
 # GPBot
 
-A Discord bot that:
+A general-purpose Discord bot for one community server:
 
-1. Posts recurring messages (e.g. "post a video every Monday") in a channel, on a schedule configured via slash commands.
-2. Plays an audio file in whichever voice channel currently has the most people, on a schedule configured via slash commands (e.g. "play an mp3 every day at midnight").
-3. Reports your phone's last known location via `/whereisdynamicmeme`, fed by a phone-side automation (Tasker/MacroDroid) over Tailscale. Optional — see [Live location](#live-location-whereisdynamicmeme) below.
+- **Scheduling:** recurring posts and voice-channel audio, reminders (`/remindme`), events with RSVP buttons, birthday shout-outs, polls.
+- **Community:** self-assign role buttons, a quote book, welcome/goodbye messages with auto-role, voice-time leaderboards, dice/8-ball/trivia.
+- **Moderation:** mod log, `/purge`, `/timeout`, word filter.
+- **Homelab:** `/status` for the Unraid box (containers, disks, uptime), game server status, and alerts when containers stop or disks fill up.
+- **Location:** `/whereisdynamicmeme`, fed by a phone automation over Tailscale (optional — see [Live location](#live-location-whereisdynamicmeme)).
 
-Schedules are stored per-server in `data/schedules.json` and survive restarts.
+Run `/help` in Discord for a quick list. All data is stored per-server as JSON files in `data/` and survives restarts.
 
 ## Requirements
 
 - Python 3.10+
 - [FFmpeg](https://ffmpeg.org/download.html) installed and on your `PATH` (required for voice playback)
 - A Discord bot application ([discord.com/developers/applications](https://discord.com/developers/applications)) with:
-  - **Privileged Gateway Intents**: none required beyond default, but make sure the bot has permission to view channels/send messages/connect+speak in voice where you want it to post/play.
-  - Invite it with the `bot` and `applications.commands` scopes, and at least: `Send Messages`, `View Channel`, `Connect`, `Speak`.
+  - **Privileged Gateway Intents** (Developer Portal → your app → **Bot**): turn on **Server Members Intent** and **Message Content Intent**. They're needed for welcome/goodbye messages, auto-role, join/leave logging, the word filter and showing deleted message text in the mod log. If they're off, the bot logs a warning and starts without them; everything else still works.
+  - Invite it with the `bot` and `applications.commands` scopes and these permissions: `View Channel`, `Send Messages`, `Embed Links`, `Read Message History`, `Connect`, `Speak`, plus `Manage Messages` (purge, word filter), `Manage Roles` (role buttons, auto-role) and `Moderate Members` (timeouts). For role buttons and auto-role, the bot's role must be **above** the roles it hands out.
 
 ## Setup
 
@@ -25,7 +27,7 @@ cp .env.example .env
 python bot.py
 ```
 
-All times you configure are **UTC**, 24-hour `HH:MM` format.
+Times are in the server's time zone: the container's `TZ` variable by default, or whatever you set with `/settings timezone`. Schedules created before time zone support stay in UTC (shown as `UTC` in `/schedule-post list`).
 
 ## Running with Docker
 
@@ -56,8 +58,9 @@ Then in Unraid:
 4. **Add Variable**:
    - Key `DISCORD_TOKEN` → Value: your bot token
    - (optional) Key `DEV_GUILD_ID` → Value: your test server's ID, for instant slash-command sync
-5. Click **Apply**. Unraid pulls the image and starts the container.
-6. Check the container's **Logs** (click its icon → Logs) for `Logged in as <YourBot#1234>`.
+5. (Optional, for `/status` and alerts) see [Homelab status](#homelab-status-and-alerts) for the extra paths/variables.
+6. Click **Apply**. Unraid pulls the image and starts the container.
+7. Check the container's **Logs** (click its icon → Logs) for `Logged in as <YourBot#1234>`.
 
 **Updating later:** after pushing new code, the image rebuilds automatically on GHCR. On the Docker tab, click the gpbot container's icon → **Force Update** (or install the **Watchtower** Community App to do this automatically on a schedule).
 
@@ -67,9 +70,83 @@ If you'd rather manage it as a compose stack instead: install the **Compose Mana
 
 ## Commands
 
-All commands require the **Manage Server** permission.
+Commands marked **(admin)** are hidden from members who lack the listed permission. Server admins can change who sees what under Server Settings → Integrations → GPBot.
 
-### Scheduled posts
+### Settings
+
+- `/settings timezone zone` **(Manage Server)** — time zone for new schedules, reminders, events and birthdays (autocompletes, e.g. `America/New_York`).
+- `/settings show` — current settings and whether the privileged intents are on.
+
+### Reminders
+
+- `/remindme when message [private]` — `when` can be relative (`10m`, `in 2h`, `1d 4h`) or absolute (`tomorrow 9am`, `friday 8:30pm`, `tonight`, `12/25 6pm`, `dec 31 11pm`, `2027-01-05 18:00`). With `private:True` it DMs you instead of posting in the channel.
+- `/reminders list` / `/reminders cancel` — your pending reminders.
+
+### Events
+
+- `/event create title when [description] [channel] [remind_minutes]` — posts an event card with **Going / Maybe / Can't go** buttons. Click again to clear your RSVP. Everyone who said Going or Maybe gets pinged `remind_minutes` before the start (default 30, `0` = no ping). Buttons close 3 hours after the start.
+- `/event list` — upcoming events.
+- `/event cancel` — host or anyone with Manage Events.
+
+Times show up in each person's own time zone in Discord.
+
+### Polls
+
+- `/poll question options [hours] [multiple]` — creates a native Discord poll. Separate options with `|` or commas.
+
+### Birthdays
+
+- `/birthday set month day` / `/birthday remove` / `/birthday list`
+- `/birthday setup channel [hour]` **(Manage Server)** — where and at what hour (server time zone) shout-outs are posted. Feb 29 birthdays are celebrated on Feb 28 in non-leap years.
+
+### Role buttons **(admin: Manage Roles)**
+
+- `/roles create-panel name channel [title] [description]` — posts an empty panel.
+- `/roles add panel role [label] [emoji]` — adds a button that toggles the role. Up to 25 per panel.
+- `/roles remove panel role`, `/roles delete-panel panel`, `/roles list`
+
+Roles with admin/moderator permissions, managed roles and roles above the bot's highest role are refused.
+
+### Quotes
+
+- Right-click a message → **Apps** → **Save quote** (or long-press on mobile).
+- `/quote random [user]`, `/quote get number`, `/quote search text`
+- `/quote delete number` — the person quoted, whoever saved it, or anyone with Manage Messages.
+
+### Fun
+
+- `/roll [dice]` (`d20`, `2d6`, `4d6+3`), `/coinflip`, `/8ball question`, `/choose options`
+- `/trivia [difficulty]` — multiple-choice question from [Open Trivia DB](https://opentdb.com); everyone in the channel has 20 seconds to answer.
+
+### Voice time
+
+- `/voicetime me [user]`, `/voicetime leaderboard [period]` — time spent in voice channels (AFK channel and bots excluded). Tracking starts when this version is deployed.
+
+### Welcome messages **(admin: Manage Server)**
+
+- `/welcome set-welcome channel [message]`, `/welcome set-goodbye channel [message]` — placeholders: `{user}` (mention), `{name}`, `{server}`, `{count}`.
+- `/welcome autorole [role]` — give new members a role (leave empty to turn off).
+- `/welcome disable which`, `/welcome test`
+
+Needs the Server Members intent.
+
+### Moderation
+
+- `/modlog set channel` / `/modlog disable` **(Manage Server)** — logs deleted and edited messages, bulk deletes, joins and leaves, bans/unbans and timeouts. Keep the channel private to moderators.
+- `/purge amount [user]` **(Manage Messages)** — delete up to 100 recent messages, optionally only from one person.
+- `/timeout member duration [reason]` / `/untimeout member` **(Moderate Members)** — `duration` like `10m`, `2h`, `1d` (max 28 days).
+- `/filter add|remove|list` **(Manage Messages)** — whole-word, case-insensitive filter. Matching messages are deleted (moderators are exempt) and logged to the mod log. Needs the Message Content intent.
+
+### Homelab **(admin: Manage Server)**
+
+- `/status` — host uptime, load and memory, disk usage, Docker containers (🟠 = unhealthy) and game servers.
+- `/servers` — game server status (available to everyone).
+- `/gameserver add name type host port [alert]` — `type` is Minecraft (Java), Steam/Source query (Valheim, CS2, Rust, ARK, 7 Days to Die… use the **query** port) or a plain TCP port check. `/gameserver remove`, `/gameserver list`.
+- `/alerts set-channel channel [disk_threshold]` — posts when a running container stops or becomes unhealthy, comes back up, a disk goes over the threshold (default 90%), or a game server with `alert:True` goes offline/online. Something has to be down for about 2 minutes before it alerts, so quick restarts don't spam. `/alerts ignore|unignore container`, `/alerts disable`.
+
+See [Homelab status](#homelab-status-and-alerts) for setup.
+
+### Scheduled posts **(admin: Manage Server)**
 
 - `/schedule-post add name channel message frequency time [day]` — create a schedule. `frequency` is `daily` or `weekly`; `day` is required for `weekly`.
 - `/schedule-post list` — show all configured post schedules.
@@ -82,14 +159,14 @@ Example: post a message with a video link in `#announcements` every Monday at 15
 /schedule-post add name:weekly-video channel:#announcements message:"New video is up! https://youtu.be/..." frequency:Weekly time:15:00 day:Monday
 ```
 
-### Scheduled audio
+### Scheduled audio **(admin: Manage Server)**
 
 - `/schedule-audio add name file frequency time [day]` — upload an audio file (mp3/wav/ogg/m4a) as a Discord attachment and schedule it. When due, the bot joins whichever voice channel currently has the most non-bot members, plays the file, then leaves.
 - `/schedule-audio list` — show all configured audio schedules.
 - `/schedule-audio remove name` — delete a schedule (also deletes the stored file).
 - `/schedule-audio run-now name` — play it immediately, useful for testing.
 
-Example: play `midnight.mp3` every day at 00:00 UTC:
+Example: play `midnight.mp3` every day at midnight:
 
 ```
 /schedule-audio add name:midnight file:[attach midnight.mp3] frequency:Daily time:00:00
@@ -100,6 +177,25 @@ Note: Discord attachment uploads are capped by your server's upload limit (typic
 ### Location
 
 - `/whereisdynamicmeme` — anyone in the server can run this; posts your phone's last reported location publicly. See [Live location](#live-location-whereisdynamicmeme) for setup — no permission restriction, unlike the scheduling commands above.
+
+## Homelab status and alerts
+
+`/status` and alerts read Docker and disk information from the host. Both are optional; anything not configured is just left out.
+
+**Docker containers.** Pick one:
+
+- **Simplest:** add a path mapping `/var/run/docker.sock` → `/var/run/docker.sock`. ⚠️ Access to the Docker socket is equivalent to root on the Unraid host, so a bug or compromised token in the bot could take over the server. The bot only makes read-only requests, but the socket itself doesn't enforce that.
+- **Safer (recommended):** run [`tecnativa/docker-socket-proxy`](https://github.com/Tecnativa/docker-socket-proxy) with `CONTAINERS=1` (everything else stays off, so only read-only container listing is allowed), put it on the same Docker network as the bot, and set the bot's variable `DOCKER_HOST=tcp://docker-socket-proxy:2375`.
+
+**Disks.** Map each host folder you want to watch into the container read-only, then list them in `STATUS_DISKS` as `Label=/container/path` pairs. For Unraid:
+
+- Path `/mnt/user` → `/host/user` (read-only)
+- Path `/mnt/cache` → `/host/cache` (read-only)
+- Variable `STATUS_DISKS=Array=/host/user,Cache=/host/cache`
+
+Uptime, load and memory come from `/proc` and need no setup.
+
+**Game servers on `br0`.** Containers on a custom network such as `br0` (AMP, for example) can't be reached from a `bridge` container by default. If a server shows as offline but works from outside, turn on Settings → Docker → **Host access to custom networks** (Docker must be stopped to change it), or point the check at a public address.
 
 ## Live location (/whereisdynamicmeme)
 
@@ -141,21 +237,42 @@ Once it's running, `/whereisdynamicmeme` in Discord will start returning real re
 
 ## How scheduling works
 
-A background loop checks every 30 seconds for any schedule whose configured time matches the current UTC minute (and day, for weekly schedules) and that hasn't already run today. If the bot is offline at the exact scheduled minute, that occurrence is skipped — it will fire again next time the schedule is due.
+A background loop checks every 30 seconds for any schedule whose configured time matches the current minute in that schedule's time zone (and day, for weekly schedules) and that hasn't already run today. If the bot is offline at the exact scheduled minute, that occurrence is skipped — it will fire again next time the schedule is due.
+
+Reminders, events and birthdays work differently: they're stored with an exact date and time, so if the bot was down, they're delivered as soon as it comes back (event reminder pings are skipped if the event has already started).
 
 ## Project layout
 
 ```
-bot.py                  entry point
+bot.py                  entry point (falls back to non-privileged intents if Discord refuses them)
 cogs/post_schedule.py   /schedule-post slash commands
 cogs/audio_schedule.py  /schedule-audio slash commands
 cogs/scheduler.py       background loop that fires due schedules
 cogs/location.py        location ingest HTTP endpoint + /whereisdynamicmeme
-utils/storage.py        JSON persistence
+cogs/settings.py        /settings (time zone)
+cogs/help.py            /help
+cogs/reminders.py       /remindme, /reminders
+cogs/events.py          /event with RSVP buttons
+cogs/polls.py           /poll
+cogs/birthdays.py       /birthday
+cogs/roles.py           /roles self-assign button panels
+cogs/quotes.py          "Save quote" context menu, /quote
+cogs/fun.py             /roll /coinflip /8ball /choose /trivia
+cogs/welcome.py         /welcome messages + auto-role
+cogs/voicetime.py       voice time tracking, /voicetime
+cogs/modlog.py          /modlog and the event listeners that feed it
+cogs/moderation.py      /purge /timeout /untimeout /filter
+cogs/homelab.py         /status /servers /gameserver /alerts
+utils/storage.py        JSON persistence for schedules and location
+utils/db.py             JSON persistence for everything else (one file per feature)
+utils/guild_settings.py per-server settings
+utils/timeutil.py       parsing "tomorrow 9am"-style times
+utils/gameserver.py     Minecraft / Source (A2S) / TCP status checks
+utils/hoststats.py      Docker, disk and /proc stats
 utils/actions.py        shared "send a post" / "play audio" logic
 utils/geocoding.py      reverse geocoding via OpenStreetMap Nominatim
-data/schedules.json     persisted schedule data (auto-created)
-data/location.json      last reported location (auto-created)
+tests/                  pytest tests (python -m pytest tests)
+data/                   all persisted data (auto-created, git-ignored)
 audio_files/            uploaded audio files (auto-created)
 Dockerfile              container image (Python + FFmpeg)
 docker-compose.yml      compose stack, includes Tailscale sidecar (for local Docker or Unraid Compose Manager)

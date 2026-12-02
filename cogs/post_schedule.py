@@ -5,7 +5,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from utils import storage
+from utils import guild_settings, storage
 from utils.actions import send_scheduled_post
 
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
@@ -25,7 +25,7 @@ post_group = app_commands.Group(
 
 
 def _describe(post: dict) -> str:
-    when = f"{post['time']} UTC"
+    when = f"{post['time']} {post.get('tz') or 'UTC'}"
     if post["frequency"] == "weekly":
         when = f"{DAY_NAMES[post['day_of_week']]}s at {when}"
     else:
@@ -39,7 +39,7 @@ def _describe(post: dict) -> str:
     channel="Channel to post in",
     message="Message content to post (can include a link/URL)",
     frequency="How often to post",
-    time="Time of day in 24h UTC, e.g. 15:00",
+    time="Time of day in 24h, server time zone (see /settings), e.g. 15:00",
     day="Day of week (required for weekly)",
 )
 @app_commands.choices(
@@ -58,9 +58,10 @@ async def add(
     time: str,
     day: app_commands.Choice[int] | None = None,
 ):
+    tz_name = await guild_settings.timezone_name(interaction.guild_id)
     if not TIME_RE.match(time):
         await interaction.response.send_message(
-            "Invalid time format. Use 24h `HH:MM` UTC, e.g. `15:00`.", ephemeral=True
+            f"Invalid time format. Use 24h `HH:MM` ({tz_name}), e.g. `15:00`.", ephemeral=True
         )
         return
 
@@ -84,11 +85,12 @@ async def add(
         "frequency": frequency.value,
         "day_of_week": day.value if day else None,
         "time": time,
+        "tz": tz_name,
         "last_run_date": None,
     }
     await storage.add_item(interaction.guild_id, "posts", item)
 
-    when = f"{DAY_NAMES[day.value]}s at {time} UTC" if day else f"daily at {time} UTC"
+    when = f"{DAY_NAMES[day.value]}s at {time} {tz_name}" if day else f"daily at {time} {tz_name}"
     await interaction.response.send_message(
         f"Scheduled post **{name}** in {channel.mention} — {when}."
     )

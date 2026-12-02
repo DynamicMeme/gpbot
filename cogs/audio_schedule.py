@@ -5,7 +5,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from utils import storage
+from utils import guild_settings, storage
 from utils.actions import play_scheduled_audio
 from cogs.post_schedule import TIME_RE, DAY_CHOICES, DAY_NAMES
 
@@ -20,7 +20,7 @@ audio_group = app_commands.Group(
 
 
 def _describe(audio: dict) -> str:
-    when = f"{audio['time']} UTC"
+    when = f"{audio['time']} {audio.get('tz') or 'UTC'}"
     if audio["frequency"] == "weekly":
         when = f"{DAY_NAMES[audio['day_of_week']]}s at {when}"
     else:
@@ -33,7 +33,7 @@ def _describe(audio: dict) -> str:
     name="A short unique name for this schedule",
     file="Audio file to play (mp3/wav/ogg/m4a)",
     frequency="How often to play",
-    time="Time of day in 24h UTC, e.g. 00:00",
+    time="Time of day in 24h, server time zone (see /settings), e.g. 00:00",
     day="Day of week (required for weekly)",
 )
 @app_commands.choices(
@@ -51,9 +51,10 @@ async def add(
     time: str,
     day: app_commands.Choice[int] | None = None,
 ):
+    tz_name = await guild_settings.timezone_name(interaction.guild_id)
     if not TIME_RE.match(time):
         await interaction.response.send_message(
-            "Invalid time format. Use 24h `HH:MM` UTC, e.g. `00:00`.", ephemeral=True
+            f"Invalid time format. Use 24h `HH:MM` ({tz_name}), e.g. `00:00`.", ephemeral=True
         )
         return
 
@@ -91,11 +92,12 @@ async def add(
         "frequency": frequency.value,
         "day_of_week": day.value if day else None,
         "time": time,
+        "tz": tz_name,
         "last_run_date": None,
     }
     await storage.add_item(interaction.guild_id, "audio", item)
 
-    when = f"{DAY_NAMES[day.value]}s at {time} UTC" if day else f"daily at {time} UTC"
+    when = f"{DAY_NAMES[day.value]}s at {time} {tz_name}" if day else f"daily at {time} {tz_name}"
     await interaction.followup.send(f"Scheduled audio **{name}** — {when}.")
 
 

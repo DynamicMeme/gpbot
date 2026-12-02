@@ -1,8 +1,7 @@
 .env
 __pycache__/
 *.pyc
-data/schedules.json
-data/location.json
+data/
 audio_files/*
 !audio_files/.gitkeep
 venv/

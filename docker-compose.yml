@@ -31,3 +31,7 @@ services:
     volumes:
       - ./data:/app/data
       - ./audio_files:/app/audio_files
+      # Optional, for /status and alerts (see README "Homelab status and alerts"):
+      # - /var/run/docker.sock:/var/run/docker.sock
+      # - /mnt/user:/host/user:ro
+      # - /mnt/cache:/host/cache:ro
