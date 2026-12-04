@@ -1,4 +1,8 @@
 discord.py[voice]>=2.7.1
+# davey handles Discord's encrypted voice (DAVE). davey 0.2 changed how encryption is switched on and
+# discord.py 2.7.1 doesn't support it yet: the bot joins and "plays", but everyone hears silence.
+# Lift this once a discord.py release mentions davey 0.2 support.
+davey>=0.1.6,<0.2
 python-dotenv>=1.0.0
 aiohttp>=3.9
 tzdata>=2024.1
