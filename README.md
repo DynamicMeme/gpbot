@@ -150,6 +150,8 @@ See [Homelab status](#homelab-status-and-alerts) for setup.
 
 - `/schedule-post add name channel message frequency time [day]` — create a schedule. `frequency` is `daily` or `weekly`; `day` is required for `weekly`.
 - `/schedule-post list` — show all configured post schedules.
+- `/schedule-post edit name [new_name] [channel] [message] [frequency] [time] [day]` — change any part of a schedule; options you leave empty stay as they are.
+- `/schedule-post edit-message name` — edit the post's text in a pop-up box filled in with the current text (use this for line breaks).
 - `/schedule-post remove name` — delete a schedule.
 - `/schedule-post run-now name` — fire it immediately, useful for testing.
 
@@ -163,6 +165,7 @@ Example: post a message with a video link in `#announcements` every Monday at 15
 
 - `/schedule-audio add name file frequency time [day]` — upload an audio file (mp3/wav/ogg/m4a) as a Discord attachment and schedule it. When due, the bot joins whichever voice channel currently has the most non-bot members, plays the file, then leaves.
 - `/schedule-audio list` — show all configured audio schedules.
+- `/schedule-audio edit name [new_name] [file] [frequency] [time] [day]` — change any part of a schedule, including uploading a replacement audio file; options you leave empty stay as they are.
 - `/schedule-audio remove name` — delete a schedule (also deletes the stored file).
 - `/schedule-audio run-now name` — play it immediately, useful for testing.
 
@@ -236,6 +239,8 @@ In Tasker:
 Once it's running, `/whereisdynamicmeme` in Discord will start returning real results after the first successful ping.
 
 ## How scheduling works
+
+When you edit a schedule's `time`, it's read in the server's current time zone, so editing the time of an old UTC schedule also moves it to the server time zone. Changing the time, frequency or day lets it fire at the new time even if it already ran earlier that day.
 
 A background loop checks every 30 seconds for any schedule whose configured time matches the current minute in that schedule's time zone (and day, for weekly schedules) and that hasn't already run today. If the bot is offline at the exact scheduled minute, that occurrence is skipped — it will fire again next time the schedule is due.
 

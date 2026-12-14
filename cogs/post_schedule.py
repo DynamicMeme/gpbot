@@ -96,6 +96,144 @@ async def add(
     )
 
 
+FREQUENCY_CHOICES = [
+    app_commands.Choice(name="Daily", value="daily"),
+    app_commands.Choice(name="Weekly", value="weekly"),
+]
+
+
+async def build_schedule_changes(
+    interaction: discord.Interaction,
+    item: dict,
+    frequency: app_commands.Choice[str] | None,
+    time: str | None,
+    day: app_commands.Choice[int] | None,
+) -> tuple[dict, str | None]:
+    """Shared by /schedule-post edit and /schedule-audio edit: validates the timing options and
+    returns (changes, error). A new time is read in the server's current time zone."""
+    changes: dict = {}
+    if time is not None:
+        tz_name = await guild_settings.timezone_name(interaction.guild_id)
+        if not TIME_RE.match(time):
+            return {}, f"Invalid time format. Use 24h `HH:MM` ({tz_name}), e.g. `15:00`."
+        changes["time"] = time
+        changes["tz"] = tz_name
+
+    new_frequency = frequency.value if frequency else item["frequency"]
+    if frequency:
+        changes["frequency"] = new_frequency
+    if new_frequency == "daily":
+        if day is not None and frequency is None:
+            return {}, "That schedule is daily. To pick a day, also set `frequency` to Weekly."
+        changes["day_of_week"] = None
+    elif day is not None:
+        changes["day_of_week"] = day.value
+    elif item.get("day_of_week") is None:
+        return {}, "Weekly schedules need a `day`."
+
+    if {"time", "frequency", "day_of_week"} & {k for k, v in changes.items() if v != item.get(k)}:
+        # Timing changed: let it fire at the new time even if the old time already ran today.
+        changes["last_run_date"] = None
+    return changes, None
+
+
+def describe_when(item: dict) -> str:
+    when = f"{item['time']} {item.get('tz') or 'UTC'}"
+    if item["frequency"] == "weekly":
+        return f"{DAY_NAMES[item['day_of_week']]}s at {when}"
+    return f"daily at {when}"
+
+
+async def find_item(interaction: discord.Interaction, kind: str, name: str) -> dict | None:
+    items = await storage.list_items(interaction.guild_id, kind)
+    return next((i for i in items if i["name"] == name), None)
+
+
+@post_group.command(name="edit", description="Change a scheduled post (only the options you fill in change)")
+@app_commands.describe(
+    name="The schedule to edit",
+    new_name="Rename the schedule",
+    channel="New channel to post in",
+    message="New message text (for line breaks, use /schedule-post edit-message)",
+    frequency="New frequency",
+    time="New time of day in 24h, server time zone (see /settings), e.g. 15:00",
+    day="New day of week (for weekly)",
+)
+@app_commands.choices(frequency=FREQUENCY_CHOICES, day=DAY_CHOICES)
+async def edit(
+    interaction: discord.Interaction,
+    name: str,
+    new_name: str | None = None,
+    channel: discord.TextChannel | None = None,
+    message: str | None = None,
+    frequency: app_commands.Choice[str] | None = None,
+    time: str | None = None,
+    day: app_commands.Choice[int] | None = None,
+):
+    post = await find_item(interaction, "posts", name)
+    if post is None:
+        await interaction.response.send_message(f"No post schedule named `{name}`.", ephemeral=True)
+        return
+    if not any(v is not None for v in (new_name, channel, message, frequency, time, day)):
+        await interaction.response.send_message(
+            "Nothing to change. Fill in at least one option, or use `/schedule-post edit-message` "
+            "to edit the text.", ephemeral=True
+        )
+        return
+
+    changes, error = await build_schedule_changes(interaction, post, frequency, time, day)
+    if error:
+        await interaction.response.send_message(error, ephemeral=True)
+        return
+    if new_name:
+        changes["name"] = new_name
+    if channel:
+        changes["channel_id"] = channel.id
+    if message:
+        changes["message"] = message
+
+    updated, error = await storage.update_item(interaction.guild_id, "posts", post["id"], changes)
+    if error:
+        await interaction.response.send_message(error, ephemeral=True)
+        return
+    await interaction.response.send_message(
+        f"Updated scheduled post **{updated['name']}**: <#{updated['channel_id']}> — {describe_when(updated)}.\n"
+        f"> {updated['message'][:200]}"
+    )
+
+
+class EditMessageModal(discord.ui.Modal):
+    def __init__(self, post: dict):
+        super().__init__(title=f"Edit post: {post['name']}"[:45])
+        self.post_id = post["id"]
+        self.post_name = post["name"]
+        self.text = discord.ui.TextInput(
+            label="Message", style=discord.TextStyle.paragraph, default=post["message"][:2000], max_length=2000,
+        )
+        self.add_item(self.text)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        updated, error = await storage.update_item(
+            interaction.guild_id, "posts", self.post_id, {"message": self.text.value}
+        )
+        if error:
+            await interaction.response.send_message(error, ephemeral=True)
+            return
+        await interaction.response.send_message(
+            f"Updated the message for **{updated['name']}**:\n>>> {updated['message'][:1500]}"
+        )
+
+
+@post_group.command(name="edit-message", description="Edit a scheduled post's text in a pop-up box (supports line breaks)")
+@app_commands.describe(name="The schedule to edit")
+async def edit_message(interaction: discord.Interaction, name: str):
+    post = await find_item(interaction, "posts", name)
+    if post is None:
+        await interaction.response.send_message(f"No post schedule named `{name}`.", ephemeral=True)
+        return
+    await interaction.response.send_modal(EditMessageModal(post))
+
+
 @post_group.command(name="remove", description="Remove a scheduled post")
 @app_commands.describe(name="Name of the schedule to remove")
 async def remove(interaction: discord.Interaction, name: str):
@@ -147,6 +285,8 @@ async def run_now(interaction: discord.Interaction, name: str):
 
 
 @run_now.autocomplete("name")
+@edit.autocomplete("name")
+@edit_message.autocomplete("name")
 async def run_now_autocomplete(interaction: discord.Interaction, current: str):
     return await remove_autocomplete(interaction, current)
 

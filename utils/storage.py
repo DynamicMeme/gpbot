@@ -85,6 +85,25 @@ async def name_exists(guild_id: int, kind: str, name: str) -> bool:
         return any(i["name"] == name for i in bucket[kind])
 
 
+async def update_item(guild_id: int, kind: str, item_id: str, changes: dict) -> tuple[dict | None, str | None]:
+    """Apply changes to one item. Returns (updated item, None) or (None, error message).
+
+    A "name" change is refused if another item of the same kind already uses that name.
+    """
+    async with _lock:
+        data = _read()
+        items = _guild_bucket(data, guild_id)[kind]
+        item = next((i for i in items if i["id"] == item_id), None)
+        if item is None:
+            return None, "That schedule no longer exists."
+        new_name = changes.get("name")
+        if new_name and new_name != item["name"] and any(i["name"] == new_name for i in items):
+            return None, f"Another schedule is already named `{new_name}`."
+        item.update(changes)
+        _write(data)
+        return dict(item), None
+
+
 async def mark_last_run(guild_id: int, kind: str, item_id: str, date_str: str) -> None:
     async with _lock:
         data = _read()
