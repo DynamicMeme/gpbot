@@ -119,7 +119,7 @@ class Location(commands.Cog):
 
         received_at = datetime.fromisoformat(loc["received_at"])
         age_str, age_minutes = self._format_age(received_at)
-        place = await reverse_geocode(loc["lat"], loc["lon"])
+        place = await reverse_geocode(loc["lat"], loc["lon"], loc.get("accuracy"))
         maps_url = f"https://maps.google.com/?q={loc['lat']},{loc['lon']}"
 
         embed = discord.Embed(
