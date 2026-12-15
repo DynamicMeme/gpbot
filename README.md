@@ -204,39 +204,30 @@ Uptime, load and memory come from `/proc` and need no setup.
 
 `/whereisdynamicmeme` posts your phone's last reported location publicly in the channel (human-readable place name, how long ago it was reported, and a Google Maps link). It does **not** actively fetch your location on demand — it reports the most recent update your phone has pushed to the bot. This is entirely optional: if you never set it up, the command just replies "No location has been reported yet."
 
-**How it works:** the bot runs a small HTTP endpoint (`POST /location`) that only accepts a request if it includes the right `Authorization: Bearer <secret>` header. Your phone runs a periodic automation that grabs its GPS coordinates and POSTs them to that endpoint. The endpoint is only reachable over a private [Tailscale](https://tailscale.com) network (a free VPN mesh) between your phone and the Unraid box — it is never exposed to the LAN or the public internet.
+**How it works:** the bot runs a small HTTP endpoint (`POST /location`, port 8787) that only accepts requests with the right password. Your phone runs [OwnTracks](https://owntracks.org), a free, open-source location app that posts its position there whenever you move. The phone reaches the endpoint over your private [Tailscale](https://tailscale.com) network, so it's never exposed to the internet.
 
 ⚠️ This broadcasts your real-time-ish location publicly in a Discord channel. Anyone who can see that channel can see roughly where you are. Reconsider the visibility/permissions of the command if that's more exposure than you want.
 
-### 1. Set up the Tailscale sidecar
+### 1. Server side (Unraid)
 
-The `docker-compose.yml` in this repo already includes a `ts-gpbot` Tailscale sidecar container, wired up via the [official sidecar pattern](https://tailscale.com/blog/docker-tailscale-guide) (`network_mode: service:ts-gpbot`) — the bot container shares the sidecar's network namespace, so it gets a private tailnet IP with zero ports published anywhere else.
+1. Make sure the **Tailscale plugin** is logged in (Settings → Tailscale) and note the server's Tailscale IP (`100.x.y.z`) or MagicDNS name.
+2. On the GPBOT container, set the `LOCATION_SHARED_SECRET` variable to a long random value (e.g. `openssl rand -hex 32`) and add a **Port** mapping: container port `8787` → host port `8787` (TCP). This also makes the port reachable on your LAN, where it's protected by the same password; don't forward it on your router.
+3. Apply, then check the container logs for `Location ingest server listening on :8787`.
 
-1. Generate an auth key at [login.tailscale.com/admin/settings/keys](https://login.tailscale.com/admin/settings/keys) — **uncheck "Ephemeral"** since this node should persist.
-2. Put it in `.env` as `TS_AUTHKEY=tskey-...` and set `LOCATION_SHARED_SECRET` to a long random value (e.g. `openssl rand -hex 32`).
-3. `docker compose up -d --build` (or `docker compose up -d --pull always` if using the published GHCR image).
-4. In the [Tailscale admin console](https://login.tailscale.com/admin/machines), confirm a new machine named `gpbot` shows up. Note its tailnet IP (`100.x.y.z`) or MagicDNS name (`gpbot.<your-tailnet>.ts.net`).
-5. Install the [Tailscale Android app](https://play.google.com/store/apps/details?id=com.tailscale.ipn) on your phone and log into the same tailnet.
+(The `docker-compose.yml` in this repo shows an alternative that gives the bot its own Tailscale node via a sidecar container instead.)
 
-**Using the Add Container tab instead of Compose?** Add the sidecar as its own container first (Repository `tailscale/tailscale:latest`, Extra Parameters: `--cap-add=NET_ADMIN --cap-add=NET_RAW --device=/dev/net/tun -e TS_AUTHKEY=<your key> -e TS_STATE_DIR=/var/lib/tailscale -v /mnt/user/appdata/gpbot/tailscale-state:/var/lib/tailscale --hostname=gpbot`), then when adding the `gpbot` container itself, set **Network Type** to `Container: ts-gpbot` instead of `bridge`, and add `LOCATION_SHARED_SECRET` as a variable.
+### 2. Phone side (OwnTracks on Android)
 
-### 2. Set up the phone-side automation
+1. Install [Tailscale](https://play.google.com/store/apps/details?id=com.tailscale.ipn) and log into the same tailnet. In Android's VPN settings, turn on **Always-on VPN** for Tailscale so it reconnects by itself.
+2. Install [OwnTracks](https://play.google.com/store/apps/details?id=org.owntracks.android) and open **Preferences → Connection**:
+   - **Mode:** HTTP
+   - **Host / URL:** `http://<server Tailscale IP>:8787/location`
+   - **Identification:** Username anything (e.g. `dynamicmeme`), **Password** = your `LOCATION_SHARED_SECRET`, Device ID and Tracker ID anything.
+3. Grant location permission **Allow all the time**, and set OwnTracks to **unrestricted** battery usage (Settings → Apps → OwnTracks → Battery) so Android doesn't stop it in the background.
+4. Pick a monitoring mode with the button at the top of the map. **Significant changes** is the battery-friendly default; **Move** reports more often.
+5. Tap the upload button on the map to send a location right away, then run `/whereisdynamicmeme`.
 
-You need an Android automation app that can read GPS location and make an HTTP POST — no custom app to build or install from source. **[Tasker](https://play.google.com/store/apps/details?id=net.dinglisch.android.taskerm)** (~$3.49, one-time) is the most reliable, well-documented option; **[MacroDroid](https://play.google.com/store/apps/details?id=com.arlosoft.macrodroid)** works too and has a usable free tier.
-
-In Tasker:
-
-1. **Profile**: new **Time** profile, repeating every 15–30 minutes (whatever balances freshness vs. battery for you).
-2. **Task**, three actions in order:
-   1. `Get Location` (source: GPS, timeout ~15–20s) — populates `%LOC` (as `"lat,lon"`) and `%LOCACC` (accuracy in meters).
-   2. `Variable Split` on `%LOC` with separator `,` — produces `%LOC1` (lat) and `%LOC2` (lon).
-   3. `HTTP Request` — method `POST`, URL `http://gpbot.<your-tailnet>.ts.net:8787/location` (or the tailnet IP), headers `Authorization: Bearer <your LOCATION_SHARED_SECRET>` and `Content-Type: application/json`, body:
-      ```json
-      {"lat": %LOC1, "lon": %LOC2, "accuracy": %LOCACC}
-      ```
-3. Grant Tasker location permission (Android will ask; choose "Allow all the time" so it still fires with the app closed), and exempt it from battery optimization so the periodic profile isn't killed in the background.
-
-Once it's running, `/whereisdynamicmeme` in Discord will start returning real results after the first successful ping.
+The bot also still accepts `Authorization: Bearer <secret>` with a JSON body of `{"lat": ..., "lon": ..., "accuracy": ...}`, for any other app or script.
 
 ## How scheduling works
 

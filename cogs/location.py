@@ -1,3 +1,5 @@
+import base64
+import binascii
 import hmac
 import logging
 import os
@@ -43,25 +45,56 @@ class Location(commands.Cog):
         if self._runner:
             await self._runner.cleanup()
 
+    @staticmethod
+    def _authorized(header: str) -> bool:
+        """Accept `Bearer <secret>`, or HTTP Basic auth with the secret as the password
+        (what OwnTracks sends; the username can be anything)."""
+        scheme, _, value = header.partition(" ")
+        if scheme.lower() == "bearer":
+            token = value.strip()
+        elif scheme.lower() == "basic":
+            try:
+                _user, _, token = base64.b64decode(value.strip()).decode("utf-8").partition(":")
+            except (binascii.Error, UnicodeDecodeError):
+                return False
+        else:
+            return False
+        return hmac.compare_digest(token.encode(), SHARED_SECRET.encode())
+
     async def _handle_location(self, request: web.Request) -> web.Response:
-        expected = f"Bearer {SHARED_SECRET}"
-        if not hmac.compare_digest(request.headers.get("Authorization", ""), expected):
-            return web.json_response({"error": "unauthorized"}, status=401)
+        if not self._authorized(request.headers.get("Authorization", "")):
+            return web.json_response(
+                {"error": "unauthorized"}, status=401, headers={"WWW-Authenticate": 'Basic realm="gpbot"'}
+            )
 
         try:
             payload = await request.json()
+        except ValueError:
+            return web.json_response({"error": "invalid payload"}, status=400)
+
+        # OwnTracks sends {"_type": "location", "lat", "lon", "acc", "tst", ...} and expects a
+        # JSON array back. It also sends other message types (status, transitions...), which we ignore.
+        owntracks = isinstance(payload, dict) and "_type" in payload
+        if owntracks and payload.get("_type") != "location":
+            return web.json_response([])
+
+        try:
             lat = float(payload["lat"])
             lon = float(payload["lon"])
-            accuracy = float(payload["accuracy"]) if payload.get("accuracy") is not None else None
-        except (KeyError, TypeError, ValueError):
+            acc = payload.get("acc", payload.get("accuracy"))
+            accuracy = float(acc) if acc is not None else None
+            tst = payload.get("tst")
+            reported_at = datetime.fromtimestamp(int(tst), timezone.utc) if tst is not None else None
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
             return web.json_response({"error": "invalid payload"}, status=400)
 
         if not (-90 <= lat <= 90) or not (-180 <= lon <= 180):
             return web.json_response({"error": "invalid coordinates"}, status=400)
 
-        await storage.set_last_location(lat, lon, accuracy)
-        logger.info("Received location update: %.5f, %.5f (accuracy=%s)", lat, lon, accuracy)
-        return web.json_response({"status": "ok"})
+        saved = await storage.set_last_location(lat, lon, accuracy, reported_at)
+        # Coordinates are deliberately not logged.
+        logger.info("Received location update (accuracy=%s)%s", accuracy, "" if saved else "; older than stored, ignored")
+        return web.json_response([] if owntracks else {"status": "ok"})
 
     @staticmethod
     def _format_age(received_at: datetime) -> tuple[str, int]:

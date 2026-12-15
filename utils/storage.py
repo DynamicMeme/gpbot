@@ -115,19 +115,30 @@ async def mark_last_run(guild_id: int, kind: str, item_id: str, date_str: str) -
         _write(data)
 
 
-async def set_last_location(lat: float, lon: float, accuracy: float | None) -> None:
-    record = {
-        "lat": lat,
-        "lon": lon,
-        "accuracy": accuracy,
-        "received_at": datetime.now(timezone.utc).isoformat(),
-    }
+async def set_last_location(
+    lat: float, lon: float, accuracy: float | None, reported_at: datetime | None = None
+) -> bool:
+    """Save the latest location. reported_at is when the phone took the fix (defaults to now).
+
+    Returns False (and saves nothing) if a newer fix is already stored, which happens when the
+    phone sends a backlog of queued points after being offline.
+    """
+    now = datetime.now(timezone.utc)
+    when = min(reported_at or now, now)
+    record = {"lat": lat, "lon": lon, "accuracy": accuracy, "received_at": when.isoformat()}
     async with _location_lock:
+        if LOCATION_PATH.exists():
+            content = LOCATION_PATH.read_text(encoding="utf-8").strip()
+            if content:
+                current = json.loads(content)
+                if datetime.fromisoformat(current["received_at"]) > when:
+                    return False
         LOCATION_PATH.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = LOCATION_PATH.with_suffix(".json.tmp")
         with tmp_path.open("w", encoding="utf-8") as f:
             json.dump(record, f, indent=2)
         tmp_path.replace(LOCATION_PATH)
+        return True
 
 
 async def get_last_location() -> dict | None:
