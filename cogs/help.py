@@ -15,6 +15,11 @@ SECTIONS = [
         "`/quote random|get|search|delete` — right-click a message → Apps → **Save quote** to add one",
         "`/voicetime me|leaderboard` — who hangs out in voice the most",
     ]),
+    ("🛒 eBay alerts", [
+        "`/ebay watch` — new listings for a search, and auctions about to end",
+        "`/ebay track` — follow one listing's price and ending",
+        "`/ebay list|remove` — manage your alerts",
+    ]),
     ("🖥️ Server status", [
         "`/servers` — game server status",
         "`/status` — Unraid containers, disks and uptime (admins)",

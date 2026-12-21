@@ -36,6 +36,7 @@ EXTENSIONS = (
     "cogs.modlog",
     "cogs.moderation",
     "cogs.homelab",
+    "cogs.ebay",
 )
 
 

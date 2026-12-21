@@ -118,6 +118,14 @@ Roles with admin/moderator permissions, managed roles and roles above the bot's 
 - `/roll [dice]` (`d20`, `2d6`, `4d6+3`), `/coinflip`, `/8ball question`, `/choose options`
 - `/trivia [difficulty]` — multiple-choice question from [Open Trivia DB](https://opentdb.com); everyone in the channel has 20 seconds to answer.
 
+### eBay alerts
+
+- `/ebay watch query [max_price] [min_price] [type] [exclude] [ending_minutes] [private]` — alerts for new listings matching a search (auctions by default, or Buy It Now, or both), plus a heads-up `ending_minutes` before a matching auction ends (default 15, `0` = off) if it's still in your price range. `exclude` skips titles containing any of the listed words. Prices are USD, before shipping.
+- `/ebay track link [ending_minutes] [private]` — follow one listing: price changes, ending soon and the final result. Accepts full links, item numbers and the short links the eBay app shares.
+- `/ebay list [everyone]`, `/ebay remove alert` — manage alerts. Manage Server can see and remove other people's.
+
+Everyone can use these, up to 10 alerts each. Alerts go to the channel where you ran the command, or by DM with `private:True`. The bot can't bid. See [eBay setup](#ebay-setup).
+
 ### Voice time
 
 - `/voicetime me [user]`, `/voicetime leaderboard [period]` — time spent in voice channels (AFK channel and bots excluded). Tracking starts when this version is deployed.
@@ -200,6 +208,13 @@ Uptime, load and memory come from `/proc` and need no setup.
 
 **Game servers on `br0`.** Containers on a custom network such as `br0` (AMP, for example) can't be reached from a `bridge` container by default. If a server shows as offline but works from outside, turn on Settings → Docker → **Host access to custom networks** (Docker must be stopped to change it), or point the check at a public address.
 
+## eBay setup
+
+1. Register at [developer.ebay.com](https://developer.ebay.com) and create a **Production** keyset at [developer.ebay.com/my/keys](https://developer.ebay.com/my/keys). If it's disabled, apply for the Marketplace Account Deletion exemption (the bot stores no eBay user data).
+2. Set `EBAY_CLIENT_ID` (App ID) and `EBAY_CLIENT_SECRET` (Cert ID) on the bot's container.
+
+New listings are checked every 10 minutes. eBay allows 5,000 lookups a day, so with roughly 30 or more watches the bot automatically checks less often to stay under that. Tracked listings are checked hourly, every 15 minutes on the last day and every 5 minutes in the last hour.
+
 ## Live location (/whereisdynamicmeme)
 
 `/whereisdynamicmeme` posts your phone's last reported location publicly in the channel (human-readable place name, how long ago it was reported, and a Google Maps link). It does **not** actively fetch your location on demand — it reports the most recent update your phone has pushed to the bot. This is entirely optional: if you never set it up, the command just replies "No location has been reported yet."
@@ -259,6 +274,8 @@ cogs/voicetime.py       voice time tracking, /voicetime
 cogs/modlog.py          /modlog and the event listeners that feed it
 cogs/moderation.py      /purge /timeout /untimeout /filter
 cogs/homelab.py         /status /servers /gameserver /alerts
+cogs/ebay.py            /ebay watches, tracked listings and the loop that checks them
+utils/ebay.py           eBay Browse API client
 utils/storage.py        JSON persistence for schedules and location
 utils/db.py             JSON persistence for everything else (one file per feature)
 utils/guild_settings.py per-server settings
