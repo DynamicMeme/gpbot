@@ -16,7 +16,7 @@ Run `/help` in Discord for a quick list. All data is stored per-server as JSON f
 - [FFmpeg](https://ffmpeg.org/download.html) installed and on your `PATH` (required for voice playback)
 - A Discord bot application ([discord.com/developers/applications](https://discord.com/developers/applications)) with:
   - **Privileged Gateway Intents** (Developer Portal → your app → **Bot**): turn on **Server Members Intent** and **Message Content Intent**. They're needed for welcome/goodbye messages, auto-role, join/leave logging, the word filter and showing deleted message text in the mod log. If they're off, the bot logs a warning and starts without them; everything else still works.
-  - Invite it with the `bot` and `applications.commands` scopes and these permissions: `View Channel`, `Send Messages`, `Embed Links`, `Read Message History`, `Connect`, `Speak`, plus `Manage Messages` (purge, word filter), `Manage Roles` (role buttons, auto-role) and `Moderate Members` (timeouts). For role buttons and auto-role, the bot's role must be **above** the roles it hands out.
+  - Invite it with the `bot` and `applications.commands` scopes and these permissions: `View Channel`, `Send Messages`, `Embed Links`, `Read Message History`, `Connect`, `Speak`, `Create Public Threads` and `Send Messages in Threads` (eBay alerts), plus `Manage Threads` (closing those threads), `Manage Messages` (purge, word filter), `Manage Roles` (role buttons, auto-role) and `Moderate Members` (timeouts). For role buttons and auto-role, the bot's role must be **above** the roles it hands out.
 
 ## Setup
 
@@ -124,7 +124,7 @@ Roles with admin/moderator permissions, managed roles and roles above the bot's 
 - `/ebay track link [ending_minutes] [private]` — follow one listing: price changes, ending soon and the final result. Accepts full links, item numbers and the short links the eBay app shares.
 - `/ebay list [everyone]`, `/ebay remove alert` — manage alerts. Manage Server can see and remove other people's.
 
-Everyone can use these, up to 10 alerts each. Alerts go to the channel where you ran the command, or by DM with `private:True`. The bot can't bid. See [eBay setup](#ebay-setup).
+Everyone can use these, up to 10 alerts each. Each alert gets its own thread in the channel where you ran the command, so updates stay together and others can follow along (or alerts come by DM with `private:True`). Removing an alert archives its thread. If the bot can't create threads there, it posts in the channel instead. The bot can't bid. See [eBay setup](#ebay-setup).
 
 ### Voice time
 

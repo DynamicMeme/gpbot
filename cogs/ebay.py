@@ -25,6 +25,7 @@ ENDING_SWEEP_MIN = 60           # how often to look for auctions that end soon
 SEEN_KEEP_S = 14 * 86400        # forget listings that haven't appeared in results for this long
 MAX_DELIVERY_FAILURES = 5
 RETRY_AFTER_S = 300
+THREAD_IDLE_MINUTES = 10080     # Discord hides a thread after a week without messages; a new alert reopens it
 DAILY_CALLS = 4500              # eBay allows 5000 a day; leave room for commands and ending checks
 TRACK_CALLS_PER_DAY = 60
 USER_PINGS = discord.AllowedMentions(everyone=False, roles=False, users=True)
@@ -94,6 +95,10 @@ def title_link(title: str, item_id: str, limit: int = 120) -> str:
     return f"[{safe}](<https://www.ebay.com/itm/{item_id}>)"
 
 
+def thread_name(kind: str, alert: dict) -> str:
+    return (f"🔎 {alert['query']}" if kind == "watches" else f"👀 {alert['title']}")[:100]
+
+
 def describe_watch(w: dict) -> str:
     low, high = w["min_price"], w["max_price"]
     if low is not None and high is not None:
@@ -156,7 +161,7 @@ class Ebay(commands.GroupCog, group_name="ebay", group_description="eBay listing
     @staticmethod
     def _owner_fields(interaction: discord.Interaction, private: bool) -> dict:
         return {"user_id": interaction.user.id, "guild_id": interaction.guild_id,
-                "channel_id": interaction.channel_id, "dm": private, "failures": 0}
+                "channel_id": interaction.channel_id, "thread_id": None, "dm": private, "failures": 0}
 
     @app_commands.command(name="watch", description="Get alerts for new eBay listings that match a search")
     @app_commands.describe(
@@ -197,7 +202,7 @@ class Ebay(commands.GroupCog, group_name="ebay", group_description="eBay listing
             "min_price": min_price, "max_price": max_price,
             "exclude": [x.strip() for x in (exclude or "").split(",") if x.strip()],
             "ending_minutes": ending_minutes, "created": now,
-            "seen": {}, "pending": {}, "next_new": now + 600, "next_ending": now,
+            "seen": {}, "pending": {}, "next_new": now + 600, "next_ending": now + 60,
         }
         try:
             total, items = await self.client.search(w["query"], w["kind"], min_price, max_price)
@@ -212,12 +217,13 @@ class Ebay(commands.GroupCog, group_name="ebay", group_description="eBay listing
 
         link = ebay.search_url(w["query"], w["kind"], min_price, max_price)
         text = (f"🔎 Watch #{number} is on: {describe_watch(w)}\n"
-                f"[{total:,} matching now](<{link}>). New ones will be {'sent to you by DM' if private else 'posted here'}")
+                f"[{total:,} matching now](<{link}>). New ones will be {'sent to you by DM' if private else 'posted in a thread'}")
         text += f", plus a heads-up about {ending_minutes} min before matching auctions end." \
             if ending_minutes and w["kind"] != "bin" else "."
         if total > BROAD_SEARCH:
             text += "\n⚠️ That's a broad search, so expect a lot of alerts. More specific words, a price range or `exclude` will cut it down."
-        await interaction.followup.send(text, allowed_mentions=discord.AllowedMentions.none())
+        message = await interaction.followup.send(text, allowed_mentions=discord.AllowedMentions.none(), wait=True)
+        await self._start_thread("watches", w, message)
 
     @app_commands.command(name="track", description="Follow one eBay listing: price changes, ending soon, final result")
     @app_commands.describe(
@@ -257,7 +263,8 @@ class Ebay(commands.GroupCog, group_name="ebay", group_description="eBay listing
         if number is None:
             await interaction.followup.send(f"You already have {MAX_PER_USER} eBay alerts. Remove one with `/ebay remove`.")
             return
-        await interaction.followup.send(f"👀 Tracking #{number}.", embed=listing_embed(item))
+        message = await interaction.followup.send(f"👀 Tracking #{number}.", embed=listing_embed(item), wait=True)
+        await self._start_thread("tracks", t, message)
 
     @app_commands.command(name="list", description="List your eBay alerts")
     @app_commands.describe(everyone="Show everyone's alerts in this server (needs Manage Server)")
@@ -275,7 +282,7 @@ class Ebay(commands.GroupCog, group_name="ebay", group_description="eBay listing
         lines = []
         for kind in ("watches", "tracks"):
             for a in filter(visible, data.get(kind, [])):
-                where = "DM" if a["dm"] else f"<#{a['channel_id']}>"
+                where = "DM" if a["dm"] else f"<#{a.get('thread_id') or a['channel_id']}>"
                 if kind == "watches":
                     text = f"🔎 **#{a['id']}** {describe_watch(a)} → {where}"
                 else:
@@ -301,17 +308,19 @@ class Ebay(commands.GroupCog, group_name="ebay", group_description="eBay listing
     @app_commands.describe(alert="The alert to remove")
     async def remove(self, interaction: discord.Interaction, alert: int):
         is_admin = interaction.permissions.manage_guild
-        removed = False
+        removed = None
         async with _ebay.edit() as data:
             for kind in ("watches", "tracks"):
                 for a in list(data.get(kind, [])):
                     if a["id"] == alert and (a["user_id"] == interaction.user.id
                                              or (is_admin and a["guild_id"] == interaction.guild_id)):
                         data[kind].remove(a)
-                        removed = True
+                        removed = a
         await interaction.response.send_message(
             f"Removed eBay alert #{alert}." if removed else "You don't have an eBay alert with that number.", ephemeral=True
         )
+        if removed and removed.get("thread_id"):
+            await self._close_thread(removed["thread_id"])
 
     @remove.autocomplete("alert")
     async def remove_autocomplete(self, interaction: discord.Interaction, current: str):
@@ -327,9 +336,67 @@ class Ebay(commands.GroupCog, group_name="ebay", group_description="eBay listing
 
     # --- background checks ---
 
+    async def _set_thread(self, kind: str, alert: dict, thread_id: int) -> None:
+        alert["thread_id"] = thread_id
+        async with _ebay.edit() as data:
+            live = next((a for a in data.get(kind, []) if a["id"] == alert["id"]), None)
+            if live:
+                live["thread_id"] = thread_id
+
+    async def _start_thread(self, kind: str, alert: dict, message: discord.Message | None = None) -> discord.Thread | None:
+        """Open the alert's own thread, on the given message if there is one.
+
+        Returns None for DM alerts, or where threads aren't possible (inside another thread,
+        a voice channel's chat, or missing permission); alerts then go to the channel itself.
+        """
+        channel = self.bot.get_channel(alert["channel_id"])
+        if alert["dm"] or not isinstance(channel, discord.TextChannel):
+            return None
+        options = {"name": thread_name(kind, alert), "auto_archive_duration": THREAD_IDLE_MINUTES}
+        try:
+            if message is not None:
+                thread = await channel.get_partial_message(message.id).create_thread(**options)
+            else:
+                thread = await channel.create_thread(type=discord.ChannelType.public_thread, **options)
+        except discord.HTTPException:
+            logger.warning("Couldn't create a thread for eBay alert #%s; using the channel", alert["id"])
+            return None
+        await self._set_thread(kind, alert, thread.id)
+        if message is not None:
+            try:  # the mention adds the person to the thread so it shows in their channel list
+                await thread.send(f"<@{alert['user_id']}> alerts for this will be posted here.", allowed_mentions=USER_PINGS)
+            except discord.HTTPException:
+                pass
+        return thread
+
+    async def _destination(self, kind: str, alert: dict):
+        """The alert's thread (opening one if it has none or it was deleted), else its channel."""
+        if alert["dm"]:
+            return None
+        thread_id = alert.get("thread_id")
+        if thread_id:
+            thread = self.bot.get_channel(thread_id)
+            if thread is not None:
+                return thread
+            try:  # hidden (archived) threads aren't cached; posting in one reopens it
+                return await self.bot.fetch_channel(thread_id)
+            except discord.NotFound:
+                pass
+            except discord.HTTPException:
+                return self.bot.get_channel(alert["channel_id"])
+        return await self._start_thread(kind, alert) or self.bot.get_channel(alert["channel_id"])
+
+    async def _close_thread(self, thread_id: int) -> None:
+        """Tuck away the thread of an alert that is finished. Its messages stay readable."""
+        try:
+            thread = self.bot.get_channel(thread_id) or await self.bot.fetch_channel(thread_id)
+            await thread.edit(archived=True)
+        except discord.HTTPException:
+            logger.info("Couldn't archive eBay thread %s", thread_id)
+
     async def _deliver(self, kind: str, alert: dict, text: str, embeds: list[discord.Embed]) -> None:
         delivered = False
-        channel = None if alert["dm"] else self.bot.get_channel(alert["channel_id"])
+        channel = await self._destination(kind, alert)
         if channel is not None:
             try:
                 await channel.send(f"<@{alert['user_id']}> {text}", embeds=embeds, allowed_mentions=USER_PINGS)
@@ -363,6 +430,8 @@ class Ebay(commands.GroupCog, group_name="ebay", group_description="eBay listing
             if index is None:
                 return False
             if keep:
+                # A thread may have been opened while we were checking.
+                alert["thread_id"] = alert.get("thread_id") or alerts[index].get("thread_id")
                 alerts[index] = alert
             else:
                 del alerts[index]

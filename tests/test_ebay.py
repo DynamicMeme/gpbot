@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 
+import discord
 import pytest
 
 import cogs.ebay as cog_mod
@@ -240,3 +241,113 @@ def test_loop_backs_off_on_errors_and_rate_limit(cog, monkeypatch):
         await Ebay.check_loop.coro(cog)
         assert cog.client.calls == 1 and cog.paused_until > ts + 3500
     asyncio.run(go())
+
+
+# --- threads ---
+
+class Http404:
+    status, reason = 404, "Not Found"
+
+
+class FakeThread:
+    def __init__(self, id):
+        self.id, self.sent, self.archived = id, [], False
+
+    async def send(self, text, **k):
+        self.sent.append(text)
+
+    async def edit(self, archived):
+        self.archived = archived
+
+
+class FakeChannel(discord.TextChannel):
+    __slots__ = ("sent", "threads_made", "refuse")
+
+    def __init__(self, refuse=False):
+        self.id, self.sent, self.threads_made, self.refuse = 2, [], [], refuse
+
+    async def create_thread(self, **k):
+        if self.refuse:
+            raise discord.Forbidden(Http404, "no")
+        t = FakeThread(100 + len(self.threads_made))
+        self.threads_made.append((k["name"], t))
+        return t
+
+    def get_partial_message(self, message_id):
+        return self
+
+    async def send(self, text, **k):
+        self.sent.append(text)
+
+
+class FakeBot:
+    def __init__(self, channel, archived=()):
+        self.channel, self.archived = channel, {t.id: t for t in archived}
+
+    def get_channel(self, id):
+        return self.channel if id == 2 else next((t for _, t in self.channel.threads_made if t.id == id), None)
+
+    async def fetch_channel(self, id):
+        if id in self.archived:
+            return self.archived[id]
+        raise discord.NotFound(Http404, "gone")
+
+
+def deliver(cog, bot, times=1, **kw):
+    cog.bot = bot
+    del cog._deliver  # use the real one
+
+    async def go():
+        await seed(cog, watches=[make_watch(**kw)])
+        for _ in range(times):
+            await cog._deliver("watches", (await cog.store.read())["watches"][0], "hello", [])
+        return (await cog.store.read())["watches"][0]
+    return asyncio.run(go())
+
+
+def test_existing_alert_gets_one_thread_and_reuses_it(cog):
+    ch = FakeChannel()
+    w = deliver(cog, FakeBot(ch), times=2)  # saved before threads existed: no thread_id at all
+    assert [n for n, _ in ch.threads_made] == ["🔎 x230"] and ch.sent == []
+    assert w["thread_id"] == 100 and ch.threads_made[0][1].sent == ["<@7> hello"] * 2
+
+
+def test_archived_thread_is_reused(cog):
+    ch, old = FakeChannel(), FakeThread(55)
+    deliver(cog, FakeBot(ch, archived=[old]), thread_id=55)
+    assert old.sent == ["<@7> hello"] and ch.threads_made == []
+
+
+def test_deleted_thread_is_replaced(cog):
+    ch = FakeChannel()
+    w = deliver(cog, FakeBot(ch), thread_id=55)
+    assert w["thread_id"] == 100 and ch.threads_made[0][1].sent == ["<@7> hello"]
+
+
+def test_falls_back_to_channel_without_thread_permission(cog):
+    ch = FakeChannel(refuse=True)
+    w = deliver(cog, FakeBot(ch))
+    assert ch.sent == ["<@7> hello"] and not w.get("thread_id") and w["failures"] == 0
+
+
+def test_save_keeps_thread_opened_during_a_check(cog):
+    async def go():
+        await seed(cog, watches=[make_watch(thread_id=9)])
+        await Ebay._save("watches", make_watch())
+        assert (await cog.store.read())["watches"][0]["thread_id"] == 9
+    asyncio.run(go())
+
+
+def test_new_alert_starts_thread_on_reply_and_close_archives(cog):
+    ch = FakeChannel()
+    cog.bot = FakeBot(ch)
+
+    async def go():
+        await seed(cog, tracks=[make_track(title="T" * 200)])
+        await cog._start_thread("tracks", make_track(title="T" * 200), FakeThread(1))
+        assert (await cog.store.read())["tracks"][0]["thread_id"] == 100
+        await cog._close_thread(100)
+        assert await cog._start_thread("tracks", make_track(dm=True)) is None
+    asyncio.run(go())
+    name, thread = ch.threads_made[0]
+    assert len(name) == 100 and thread.sent[0].startswith("<@7>") and thread.archived
