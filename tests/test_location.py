@@ -88,3 +88,26 @@ def test_wrong_password_rejected(tmp_path, monkeypatch):
 
     run(tmp_path, monkeypatch, steps)
     assert not (tmp_path / "location.json").exists()
+
+
+def test_saved_fix_is_announced_to_other_features(tmp_path, monkeypatch):
+    events = []
+
+    class Bot:
+        def dispatch(self, name, *args):
+            events.append((name, args[:3]))
+
+    monkeypatch.setattr(location, "SHARED_SECRET", SECRET)
+    monkeypatch.setattr(storage, "LOCATION_PATH", tmp_path / "location.json")
+
+    async def go():
+        cog = location.Location(bot=Bot())
+        app = web.Application()
+        app.router.add_post("/location", cog._handle_location)
+        async with TestClient(TestServer(app)) as client:
+            h = {"Authorization": basic("x", SECRET)}
+            now = int(time.time())
+            await client.post("/location", headers=h, json={"_type": "location", "lat": 1, "lon": 2, "acc": 5, "tst": now})
+            await client.post("/location", headers=h, json={"_type": "location", "lat": 3, "lon": 4, "tst": now - 999})
+    asyncio.run(go())
+    assert events == [("location_update", (1.0, 2.0, 5.0))]  # the older backlog point isn't

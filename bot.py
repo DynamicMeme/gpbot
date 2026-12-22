@@ -37,6 +37,7 @@ EXTENSIONS = (
     "cogs.moderation",
     "cogs.homelab",
     "cogs.ebay",
+    "cogs.places",
 )
 
 

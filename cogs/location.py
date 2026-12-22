@@ -94,6 +94,9 @@ class Location(commands.Cog):
         saved = await storage.set_last_location(lat, lon, accuracy, reported_at)
         # Coordinates are deliberately not logged.
         logger.info("Received location update (accuracy=%s)%s", accuracy, "" if saved else "; older than stored, ignored")
+        if saved and self.bot is not None:
+            # Lets other features react to movement, e.g. arrival/departure posts in cogs/places.py.
+            self.bot.dispatch("location_update", lat, lon, accuracy, reported_at or datetime.now(timezone.utc))
         return web.json_response([] if owntracks else {"status": "ok"})
 
     @staticmethod

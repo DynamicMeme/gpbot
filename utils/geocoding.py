@@ -79,3 +79,25 @@ async def reverse_geocode(lat: float, lon: float, accuracy: float | None = None)
         logger.exception("Reverse geocoding request failed")
         return None
     return describe_place(data, accuracy)
+
+
+async def forward_geocode(query: str) -> tuple[float, float, str] | None:
+    """Address or place name -> (lat, lon, display name), or None if nothing matched."""
+    params = {"format": "jsonv2", "q": query, "limit": 1}
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(
+                NOMINATIM_URL.replace("/reverse", "/search"), params=params,
+                headers={"User-Agent": USER_AGENT}, timeout=aiohttp.ClientTimeout(total=8),
+            ) as resp:
+                if resp.status != 200:
+                    logger.warning("Nominatim search returned status %s", resp.status)
+                    return None
+                results = await resp.json()
+    except Exception:
+        logger.exception("Address lookup failed")
+        return None
+    if not results:
+        return None
+    top = results[0]
+    return float(top["lat"]), float(top["lon"]), top.get("display_name", query)

@@ -244,6 +244,15 @@ New listings are checked every 10 minutes. eBay allows 5,000 lookups a day, so w
 
 The bot also still accepts `Authorization: Bearer <secret>` with a JSON body of `{"lat": ..., "lon": ..., "accuracy": ...}`, for any other app or script.
 
+### 3. Arrival and departure posts (optional)
+
+Choose places and the bot posts "📍 DynamicMeme arrived at **Work**" / "👋 DynamicMeme left **Work**" as location updates come in. All `/places` commands need **Manage Server**, and their replies are only visible to you; posts show just the place's name.
+
+- `/places add name [address] [radius] [notify]` — with no `address`, uses the last reported location (go there, send a location from OwnTracks, then add it). `address` can also be a place name or `lat, lon`. `radius` defaults to 150 m; `notify` picks arrivals, departures or both. Using an existing name updates that place.
+- `/places channel [channel]` — where posts go (empty turns them off). `/places list`, `/places remove name`.
+
+Leaving only counts once a fix is clearly outside the radius (an extra 50 m or a quarter of the radius, allowing for GPS accuracy), it takes two fixes in a row outside to count as leaving, and very rough fixes are ignored, so GPS drift at the edge of a place stays quiet. Posts can only be as quick as OwnTracks' updates: in **Significant changes** mode that's usually within a few minutes of moving; **Move** mode is faster but uses more battery. Set `LOCATION_PERSON_NAME` to change the name used in posts.
+
 ## How scheduling works
 
 When you edit a schedule's `time`, it's read in the server's current time zone, so editing the time of an old UTC schedule also moves it to the server time zone. Changing the time, frequency or day lets it fire at the new time even if it already ran earlier that day.

@@ -61,6 +61,7 @@ class Settings(commands.GroupCog, group_name="settings", group_description="Serv
         embed.add_field(name="Mod log", value=ch("modlog_channel_id"))
         embed.add_field(name="Birthday channel", value=ch("birthday_channel_id"))
         embed.add_field(name="Alerts channel", value=ch("alerts_channel_id"))
+        embed.add_field(name="Arrivals/departures", value=ch("places_channel_id"))
         embed.add_field(
             name="Privileged intents",
             value=f"Server Members: {'✅' if intents.members else '❌'}  ·  "
