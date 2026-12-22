@@ -138,6 +138,13 @@ Checks store websites (every 6 hours by default) and posts each store's weekly f
 
 A flyer counts as new when its list of images changes. Some stores need a headless browser (Playwright/Chromium, included in the image). Images over 8 MB are recompressed.
 
+### Backups **(admin: Manage Server)**
+
+- `/backup channel [channel]` — post a zip of everything the bot stores (the `data/` folder, plus `audio_files/` when it fits in one upload) there every day at 4:00 AM server time. Leave `channel` empty to turn it off. Use a channel only admins can see.
+- `/backup now` — post one right away.
+
+To restore, stop the container, unzip the backup into the bot's folder (so `data/` and `audio_files/` land in place), and start it again.
+
 ### Voice time
 
 - `/voicetime me [user]`, `/voicetime leaderboard [period]` — time spent in voice channels (AFK channel and bots excluded). Tracking starts when this version is deployed.
@@ -299,6 +306,7 @@ cogs/ebay.py            /ebay watches, tracked listings and the loop that checks
 utils/ebay.py           eBay Browse API client
 cogs/places.py          /places arrival and departure posts
 cogs/flyers.py          /flyers weekly store flyers
+cogs/backup.py          /backup daily zip backups
 flyers/                 one scraper per store
 utils/storage.py        JSON persistence for schedules and location
 utils/db.py             JSON persistence for everything else (one file per feature)

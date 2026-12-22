@@ -39,6 +39,7 @@ EXTENSIONS = (
     "cogs.ebay",
     "cogs.places",
     "cogs.flyers",
+    "cogs.backup",
 )
 
 

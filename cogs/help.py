@@ -36,6 +36,7 @@ SECTIONS = [
         "`/modlog` `/purge` `/timeout` `/untimeout` `/filter`",
         "`/gameserver` `/alerts` — game servers and homelab alerts",
         "`/places` — post when DynamicMeme arrives at or leaves chosen places",
+        "`/backup channel|now` — daily zip of the bot's data posted to a channel",
         "`/birthday setup` — birthday channel and time",
         "`/schedule-post` `/schedule-audio` — recurring posts and voice audio",
     ]),

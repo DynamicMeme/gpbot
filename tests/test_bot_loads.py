@@ -28,7 +28,7 @@ def test_all_cogs_load_and_commands_serialize():
     names = asyncio.run(run())
     for expected in ["remindme", "reminders", "event", "poll", "birthday", "roles", "quote", "Save quote",
                      "roll", "trivia", "welcome", "voicetime", "modlog", "purge", "timeout", "filter",
-                     "status", "servers", "gameserver", "alerts", "settings", "help", "ebay", "places", "flyers",
+                     "status", "servers", "gameserver", "alerts", "settings", "help", "ebay", "places", "flyers", "backup",
                      "schedule-post", "schedule-audio", "whereisdynamicmeme"]:
         assert expected in names, expected
     assert len(names) <= 100
