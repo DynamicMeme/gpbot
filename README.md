@@ -96,7 +96,7 @@ Times show up in each person's own time zone in Discord.
 
 ### Birthdays
 
-- `/birthday set month day` / `/birthday remove` / `/birthday list`
+- `/birthday set month day [user]` / `/birthday remove [user]` / `/birthday list` — `user` sets or removes someone else's birthday **(Manage Server)**
 - `/birthday setup channel [hour]` **(Manage Server)** — where and at what hour (server time zone) shout-outs are posted. Feb 29 birthdays are celebrated on Feb 28 in non-leap years.
 
 ### Role buttons **(admin: Manage Roles)**

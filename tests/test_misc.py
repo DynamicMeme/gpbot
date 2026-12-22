@@ -78,3 +78,18 @@ def test_source_query_with_challenge():
 def test_offline():
     st = asyncio.run(gameserver.check("tcp", "127.0.0.1", 1))
     assert not st.online and st.error
+
+
+def test_birthday_target_permissions():
+    from types import SimpleNamespace as NS
+    from cogs.birthdays import Birthdays
+    me, friend, botuser = NS(id=1, bot=False), NS(id=2, bot=False), NS(id=3, bot=True)
+    cog = Birthdays.__new__(Birthdays)
+
+    def inter(admin):
+        return NS(user=me, permissions=NS(manage_guild=admin))
+    assert cog._target(inter(False), None) == (me, None)
+    assert cog._target(inter(False), me) == (me, None)
+    assert cog._target(inter(False), friend)[1].startswith("You need")
+    assert cog._target(inter(True), friend) == (friend, None)
+    assert cog._target(inter(True), botuser)[0] is None

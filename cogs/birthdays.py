@@ -40,29 +40,52 @@ class Birthdays(commands.GroupCog, group_name="birthday", group_description="Bir
     def cog_unload(self):
         self.check_loop.cancel()
 
-    @app_commands.command(name="set", description="Save your birthday (no year needed)")
+    def _target(self, interaction: discord.Interaction, user: discord.Member | None) -> tuple[discord.abc.User | None, str | None]:
+        """Who the command is about, or an error. Setting someone else's needs Manage Server."""
+        if user is None or user.id == interaction.user.id:
+            return interaction.user, None
+        if not interaction.permissions.manage_guild:
+            return None, "You need **Manage Server** to change someone else's birthday."
+        if user.bot:
+            return None, "Bots don't have birthdays."
+        return user, None
+
+    @app_commands.command(name="set", description="Save your birthday, or someone else's (no year needed)")
+    @app_commands.describe(user="Whose birthday (admins only; defaults to you)")
     @app_commands.choices(month=MONTH_CHOICES)
     async def set_birthday(self, interaction: discord.Interaction, month: app_commands.Choice[int],
-                           day: app_commands.Range[int, 1, 31]):
+                           day: app_commands.Range[int, 1, 31], user: discord.Member | None = None):
+        target, error = self._target(interaction, user)
+        if error:
+            return await interaction.response.send_message(error, ephemeral=True)
         if day > calendar.monthrange(2024, month.value)[1]:  # 2024 is a leap year, so Feb 29 is allowed
             await interaction.response.send_message(f"{month.name} doesn't have {day} days.", ephemeral=True)
             return
         async with _birthdays.edit() as data:
-            guild_bucket(data, interaction.guild_id).setdefault("users", {})[str(interaction.user.id)] = {
+            guild_bucket(data, interaction.guild_id).setdefault("users", {})[str(target.id)] = {
                 "month": month.value, "day": day,
             }
         note = ""
         if not await guild_settings.get(interaction.guild_id, "birthday_channel_id"):
             note = "\n(An admin still needs to run `/birthday setup` to pick the channel for shout-outs.)"
-        await interaction.response.send_message(f"🎂 Saved your birthday as **{month.name} {day}**.{note}", ephemeral=True)
+        whose = "your birthday" if target.id == interaction.user.id else f"{target.mention}'s birthday"
+        await interaction.response.send_message(f"🎂 Saved {whose} as **{month.name} {day}**.{note}", ephemeral=True,
+                                                allowed_mentions=discord.AllowedMentions.none())
 
-    @app_commands.command(name="remove", description="Remove your saved birthday")
-    async def remove(self, interaction: discord.Interaction):
+    @app_commands.command(name="remove", description="Remove your saved birthday, or someone else's")
+    @app_commands.describe(user="Whose birthday (admins only; defaults to you)")
+    async def remove(self, interaction: discord.Interaction, user: discord.Member | None = None):
+        target, error = self._target(interaction, user)
+        if error:
+            return await interaction.response.send_message(error, ephemeral=True)
         async with _birthdays.edit() as data:
-            removed = guild_bucket(data, interaction.guild_id).setdefault("users", {}).pop(str(interaction.user.id), None)
-        await interaction.response.send_message(
-            "Removed your birthday." if removed else "You don't have a birthday saved.", ephemeral=True
-        )
+            removed = guild_bucket(data, interaction.guild_id).setdefault("users", {}).pop(str(target.id), None)
+        mine = target.id == interaction.user.id
+        if removed:
+            msg = "Removed your birthday." if mine else f"Removed {target.mention}'s birthday."
+        else:
+            msg = "You don't have a birthday saved." if mine else f"{target.mention} doesn't have a birthday saved."
+        await interaction.response.send_message(msg, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
     @app_commands.command(name="list", description="Show upcoming birthdays")
     async def list_birthdays(self, interaction: discord.Interaction):
