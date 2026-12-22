@@ -93,3 +93,14 @@ def test_birthday_target_permissions():
     assert cog._target(inter(False), friend)[1].startswith("You need")
     assert cog._target(inter(True), friend) == (friend, None)
     assert cog._target(inter(True), botuser)[0] is None
+
+
+def test_birthday_shoutouts():
+    from cogs.birthdays import shoutout, shoutouts
+    assert shoutout([1]) == "🎉🎂 Happy birthday <@1>! 🎂🎉"
+    assert shoutout([1], "Happy birthday {user}, old man!") == "Happy birthday <@1>, old man!"
+    assert shoutout([1], "Have a good one!") == "<@1> Have a good one!"
+    users = {"1": {"month": 1, "day": 1}, "2": {"month": 1, "day": 1, "message": "Yo {user}"},
+             "3": {"month": 1, "day": 1}}
+    assert shoutouts(users, ["1", "2", "3"]) == ["🎉🎂 Happy birthday <@1>, <@3>! 🎂🎉", "Yo <@2>"]
+    assert shoutouts(users, ["2"]) == ["Yo <@2>"]

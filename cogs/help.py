@@ -8,7 +8,7 @@ SECTIONS = [
         "`/reminders list|cancel` — manage your reminders",
         "`/event create` — post an event with Going / Maybe / Can't go buttons and a reminder ping",
         "`/poll` — start a native Discord poll",
-        "`/birthday set|remove|list` — birthday shout-outs",
+        "`/birthday set|remove|list|message` — birthday shout-outs, with optional custom messages",
     ]),
     ("🎉 Fun", [
         "`/roll` `/coinflip` `/8ball` `/choose` `/trivia`",
