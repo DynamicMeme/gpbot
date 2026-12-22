@@ -20,6 +20,11 @@ SECTIONS = [
         "`/ebay track` — follow one listing's price and ending",
         "`/ebay list|remove` — manage your alerts",
     ]),
+    ("🗞️ Weekly flyers", [
+        "`/flyers status` — which stores are checked and when",
+        "`/flyers check` — check every store for a new flyer now",
+        "`/flyers force|channel|enable|disable|interval` — admin (Manage Channels)",
+    ]),
     ("🖥️ Server status", [
         "`/servers` — game server status",
         "`/status` — Unraid containers, disks and uptime (admins)",

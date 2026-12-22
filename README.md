@@ -126,6 +126,18 @@ Roles with admin/moderator permissions, managed roles and roles above the bot's 
 
 Everyone can use these, up to 10 alerts each. Each alert gets its own thread in the channel where you ran the command, so updates stay together and others can follow along (or alerts come by DM with `private:True`). Removing an alert archives its thread. If the bot can't create threads there, it posts in the channel instead. The bot can't bid. See [eBay setup](#ebay-setup).
 
+### Weekly flyers
+
+Checks store websites (every 6 hours by default) and posts each store's weekly flyer images when they change. Stores: Sloan's, Niagara Produce, Market in the Square, Mighty Taco (Mighty Monday and Saturday deals), Tops, Dash's Market and ALDI.
+
+- `/flyers status` — channel, interval, and each store's last check and last error.
+- `/flyers check` — check every enabled store now.
+- `/flyers force store` — post a store's current flyer even if it hasn't changed **(Manage Channels)**.
+- `/flyers channel [channel] [ping] [no_ping]` — where flyers go and an optional role to ping **(Manage Channels)**.
+- `/flyers enable|disable store`, `/flyers interval minutes` (at least 15) **(Manage Channels)**.
+
+A flyer counts as new when its list of images changes. Some stores need a headless browser (Playwright/Chromium, included in the image). Images over 8 MB are recompressed.
+
 ### Voice time
 
 - `/voicetime me [user]`, `/voicetime leaderboard [period]` — time spent in voice channels (AFK channel and bots excluded). Tracking starts when this version is deployed.
@@ -285,6 +297,9 @@ cogs/moderation.py      /purge /timeout /untimeout /filter
 cogs/homelab.py         /status /servers /gameserver /alerts
 cogs/ebay.py            /ebay watches, tracked listings and the loop that checks them
 utils/ebay.py           eBay Browse API client
+cogs/places.py          /places arrival and departure posts
+cogs/flyers.py          /flyers weekly store flyers
+flyers/                 one scraper per store
 utils/storage.py        JSON persistence for schedules and location
 utils/db.py             JSON persistence for everything else (one file per feature)
 utils/guild_settings.py per-server settings
@@ -296,6 +311,6 @@ utils/geocoding.py      reverse geocoding via OpenStreetMap Nominatim
 tests/                  pytest tests (python -m pytest tests)
 data/                   all persisted data (auto-created, git-ignored)
 audio_files/            uploaded audio files (auto-created)
-Dockerfile              container image (Python + FFmpeg)
+Dockerfile              container image (Python, FFmpeg, Chromium for flyer scrapers)
 docker-compose.yml      compose stack, includes Tailscale sidecar (for local Docker or Unraid Compose Manager)
 ```

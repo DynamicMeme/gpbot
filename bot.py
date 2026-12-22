@@ -38,6 +38,7 @@ EXTENSIONS = (
     "cogs.homelab",
     "cogs.ebay",
     "cogs.places",
+    "cogs.flyers",
 )
 
 
