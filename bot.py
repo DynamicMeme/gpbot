@@ -40,6 +40,7 @@ EXTENSIONS = (
     "cogs.places",
     "cogs.flyers",
     "cogs.backup",
+    "cogs.typingwatch",
 )
 
 

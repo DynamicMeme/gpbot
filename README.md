@@ -146,6 +146,13 @@ A flyer counts as new when its list of images changes. Some stores need a headle
 
 To restore, stop the container, unzip the backup into the bot's folder (so `data/` and `audio_files/` land in place), and start it again.
 
+### Typing watch **(admin: Manage Server)**
+
+- `/typingwatch add user message` — when that person types on and off in a channel and never sends anything, the bot posts `message` there.
+- `/typingwatch remove user`, `/typingwatch list`.
+
+It counts as "never sends" after 3 or more separate bursts of typing spread over at least a minute, then 25 seconds of silence, with no message from them in that channel. Sending a message resets it. At most once every 2 hours per person.
+
 ### Voice time
 
 - `/voicetime me [user]`, `/voicetime leaderboard [period]` — time spent in voice channels (AFK channel and bots excluded). Tracking starts when this version is deployed.
@@ -308,6 +315,7 @@ utils/ebay.py           eBay Browse API client
 cogs/places.py          /places arrival and departure posts
 cogs/flyers.py          /flyers weekly store flyers
 cogs/backup.py          /backup daily zip backups
+cogs/typingwatch.py     /typingwatch typing callouts
 flyers/                 one scraper per store
 utils/storage.py        JSON persistence for schedules and location
 utils/db.py             JSON persistence for everything else (one file per feature)
