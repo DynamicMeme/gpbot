@@ -151,7 +151,7 @@ To restore, stop the container, unzip the backup into the bot's folder (so `data
 - `/typingwatch add user message` — when that person types on and off in a channel and never sends anything, the bot posts `message` there.
 - `/typingwatch remove user`, `/typingwatch list`.
 
-It counts as "never sends" after 3 or more separate bursts of typing spread over at least a minute, then 25 seconds of silence, with no message from them in that channel. Sending a message resets it. At most once every 2 hours per person.
+It fires while they're typing: on their 3rd (or later) separate burst of typing in a channel, once the bursts span at least a minute, with no message from them in that channel. Sending a message resets it. At most once every 2 hours per person.
 
 ### Voice time
 

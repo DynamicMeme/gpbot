@@ -1,10 +1,10 @@
 """Call out people who type, stop, type again... and never send anything.
 
 Discord sends a typing event about every 10 seconds while someone keeps typing, so events close
-together are one burst. Several bursts over a minute or more with no message in between, followed by
-a quiet spell, earns the watched person their message. A cooldown keeps it from getting old.
+together are one burst. When a watched person starts yet another burst after a minute or more of
+on-and-off typing with nothing sent, the bot posts their message right then, while they're typing.
+A cooldown keeps it from getting old.
 """
-import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
@@ -24,7 +24,6 @@ BURST_GAP = 15        # seconds between typing events that still count as one bu
 MIN_BURSTS = 3        # separate bursts of typing...
 MIN_SPAN = 60         # ...spread over at least this long...
 WINDOW = 300          # ...within this long (older activity is forgotten)
-QUIET = 25            # and then this long without typing before posting
 COOLDOWN = 2 * 3600   # per person per server
 
 
@@ -42,15 +41,9 @@ class Session:
         while self.bursts and now - self.bursts[0][0] > WINDOW:
             self.bursts.pop(0)
 
-    def last(self) -> float | None:
-        return self.bursts[-1][1] if self.bursts else None
-
-    def qualifies(self, now: float) -> bool:
-        """Enough on-and-off typing, and they've gone quiet."""
-        if len(self.bursts) < MIN_BURSTS:
-            return False
-        span = self.bursts[-1][1] - self.bursts[0][0]  # the typing itself, not the silence after
-        return span >= MIN_SPAN and QUIET <= now - self.bursts[-1][1] <= WINDOW
+    def qualifies(self) -> bool:
+        """Enough on-and-off typing with nothing sent."""
+        return len(self.bursts) >= MIN_BURSTS and self.bursts[-1][1] - self.bursts[0][0] >= MIN_SPAN
 
 
 @app_commands.guild_only()
@@ -60,67 +53,39 @@ class TypingWatch(commands.GroupCog, group_name="typingwatch",
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.sessions: dict[tuple[int, int, int], Session] = {}  # (guild, channel, user)
-        self.pending: dict[tuple[int, int, int], asyncio.Task] = {}
         self.last_called: dict[tuple[int, int], float] = {}     # (guild, user) -> monotonic
         self.watched: dict[int, dict] = {}                       # cache of the store
 
     async def cog_load(self):
         self.watched = {int(g): v for g, v in (await _watch.read()).items()}
 
-    async def cog_unload(self):
-        for task in self.pending.values():
-            task.cancel()
-
-    def _reset(self, key):
-        self.sessions.pop(key, None)
-        task = self.pending.pop(key, None)
-        if task:
-            task.cancel()
-
     @commands.Cog.listener()
     async def on_typing(self, channel, user, when):
         guild = getattr(channel, "guild", None)
-        if guild is None or str(user.id) not in self.watched.get(guild.id, {}):
+        entry = self.watched.get(guild.id, {}).get(str(user.id)) if guild else None
+        if not entry:
             return
         key = (guild.id, channel.id, user.id)
         session = self.sessions.setdefault(key, Session())
-        session.typing(time.monotonic())
-        if len(session.bursts) >= MIN_BURSTS:
-            old = self.pending.pop(key, None)
-            if old:
-                old.cancel()
-            self.pending[key] = asyncio.create_task(self._post_when_quiet(key, channel))
+        now = time.monotonic()
+        session.typing(now)
+        if not session.qualifies():
+            return
+        self.sessions.pop(key, None)
+        last = self.last_called.get((guild.id, user.id))
+        if last is not None and now - last < COOLDOWN:
+            return
+        self.last_called[(guild.id, user.id)] = now
+        try:
+            await channel.send(entry["message"], allowed_mentions=discord.AllowedMentions.none())
+            logger.info("Typing callout posted in channel %s", channel.id)
+        except discord.HTTPException as e:
+            logger.warning("Couldn't post typing callout: %s", e)
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         if message.guild is not None:
-            self._reset((message.guild.id, message.channel.id, message.author.id))
-
-    async def _post_when_quiet(self, key, channel):
-        try:
-            await asyncio.sleep(QUIET + 1)
-            guild_id, _, user_id = key
-            session = self.sessions.get(key)
-            now = time.monotonic()
-            if session is None or not session.qualifies(now):
-                return
-            if now - self.last_called.get((guild_id, user_id), -COOLDOWN) < COOLDOWN:
-                self.sessions.pop(key, None)
-                return
-            entry = self.watched.get(guild_id, {}).get(str(user_id))
-            if not entry:
-                return
-            self.last_called[(guild_id, user_id)] = now
-            self.sessions.pop(key, None)
-            await channel.send(entry["message"], allowed_mentions=discord.AllowedMentions.none())
-            logger.info("Typing callout posted in channel %s", channel.id)
-        except asyncio.CancelledError:
-            pass
-        except discord.HTTPException as e:
-            logger.warning("Couldn't post typing callout: %s", e)
-        finally:
-            if self.pending.get(key) is asyncio.current_task():
-                self.pending.pop(key, None)
+            self.sessions.pop((message.guild.id, message.channel.id, message.author.id), None)
 
     @app_commands.command(name="add", description="Watch someone who types and never sends")
     @app_commands.describe(user="Who to watch", message="What the bot says when they give up")
