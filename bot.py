@@ -41,6 +41,7 @@ EXTENSIONS = (
     "cogs.flyers",
     "cogs.backup",
     "cogs.typingwatch",
+    "cogs.archive",
 )
 
 

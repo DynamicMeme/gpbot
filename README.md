@@ -153,6 +153,22 @@ To restore, stop the container, unzip the backup into the bot's folder (so `data
 
 It fires while they're typing: on their 3rd (or later) separate burst of typing in a channel, once the bursts span at least a minute, with no message from them in that channel. Sending a message resets it. At most once every 2 hours per person.
 
+### Server archive **(admin: Administrator)**
+
+- `/archive start include_attachments` — export every message in the server, oldest first, to text files on the host. Covers text channels, voice-channel chats, forum posts and threads (active, archived and private). Runs in the background and DMs you when it's done.
+- `/archive status`, `/archive cancel` — progress, or stop early (what was collected so far is still written out).
+
+Each export is a folder under `archives/` (on Unraid: `/mnt/user/appdata/gpbot/archives`, which is `\\DynamicVault\appdata\gpbot\archives` over SMB):
+
+```
+README.txt            server, date, counts, time zone, format notes
+all_messages.txt      every message from every channel in time order, labelled with its #channel
+channels/<name>.txt   one file per channel or thread
+attachments/<name>/   downloaded files (only with include_attachments)
+```
+
+Lines look like `[2026-12-29 10:00:05] Nick (@nick99): message`, with replies, embeds, stickers, polls and attachments on indented lines below. Without attachments, file names are still listed. Times use the server time zone. Discord returns 100 messages per request, so a large server takes a while; attachments make it slower and larger. Map `/app/archives` to a host folder or exports are lost when the container is recreated.
+
 ### Voice time
 
 - `/voicetime me [user]`, `/voicetime leaderboard [period]` — time spent in voice channels (AFK channel and bots excluded). Tracking starts when this version is deployed.
@@ -316,6 +332,7 @@ cogs/places.py          /places arrival and departure posts
 cogs/flyers.py          /flyers weekly store flyers
 cogs/backup.py          /backup daily zip backups
 cogs/typingwatch.py     /typingwatch typing callouts
+cogs/archive.py         /archive server history export
 flyers/                 one scraper per store
 utils/storage.py        JSON persistence for schedules and location
 utils/db.py             JSON persistence for everything else (one file per feature)
@@ -327,6 +344,7 @@ utils/actions.py        shared "send a post" / "play audio" logic
 utils/geocoding.py      reverse geocoding via OpenStreetMap Nominatim
 tests/                  pytest tests (python -m pytest tests)
 data/                   all persisted data (auto-created, git-ignored)
+archives/               /archive exports (git-ignored)
 audio_files/            uploaded audio files (auto-created)
 Dockerfile              container image (Python, FFmpeg, Chromium for flyer scrapers)
 docker-compose.yml      compose stack, includes Tailscale sidecar (for local Docker or Unraid Compose Manager)

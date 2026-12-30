@@ -7,3 +7,4 @@ audio_files/*
 venv/
 .venv/
 tailscale-state/
+archives/
