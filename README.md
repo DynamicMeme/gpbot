@@ -157,6 +157,7 @@ It fires while they're typing: on their 3rd (or later) separate burst of typing 
 
 - `/archive start include_attachments` — export every message in the server, oldest first, to text files on the host. Covers text channels, voice-channel chats, forum posts and threads (active, archived and private). Runs in the background and DMs you when it's done.
 - `/archive status`, `/archive cancel` — progress, or stop early (what was collected so far is still written out).
+- `/archive download [export] [include_attachments]` **(Manage Server)** — get an export (newest by default) as zip files, visible only to you. Each zip fits the server's upload limit; bigger exports come in parts (`_part1of3.zip`…), with long text files split into `.part1.txt`, `.part2.txt`… Attachments bigger than one upload stay on the server. Past 25 parts, use the folder on the server instead.
 
 Each export is a folder under `archives/` (on Unraid: `/mnt/user/appdata/gpbot/archives`, which is `\\DynamicVault\appdata\gpbot\archives` over SMB):
 

@@ -19,6 +19,9 @@ import os
 import re
 import shutil
 import time
+import uuid
+import zipfile
+import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -99,6 +102,85 @@ def render(rec: dict, tz, with_channel: bool) -> str:
     return "\n".join(lines)
 
 
+# --- zipping an export for download ------------------------------------------------------------
+
+STORED_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".mp4", ".mov", ".webm", ".mp3", ".ogg", ".m4a",
+                   ".zip", ".7z", ".rar", ".gz", ".pdf"}  # already compressed: deflating gains nothing
+ENTRY_OVERHEAD = 200   # zip headers per file, roughly
+MAX_PARTS = 25
+
+
+def list_exports() -> list[Path]:
+    """Finished export folders, newest first."""
+    if not ARCHIVE_DIR.is_dir():
+        return []
+    found = [d for d in ARCHIVE_DIR.iterdir() if d.is_dir() and not d.name.startswith(".") and (d / "README.txt").exists()]
+    return sorted(found, key=lambda d: d.stat().st_mtime, reverse=True)
+
+
+def _text_chunks(path: Path, arc: str, budget: int):
+    """Yield (arcname, bytes) pieces of a text file, each compressing to under budget."""
+    raw = path.read_bytes()
+    packed = len(zlib.compress(raw, 6))
+    if packed + ENTRY_OVERHEAD <= budget:
+        yield arc, raw
+        return
+    target = max(1, int(len(raw) * (budget * 0.85) / packed))  # raw bytes per piece
+    stem, _, ext = arc.rpartition(".")
+    lines, piece, size, n = raw.splitlines(keepends=True), [], 0, 1
+    for line in lines:
+        if piece and size + len(line) > target:
+            yield f"{stem}.part{n}.{ext}", b"".join(piece)
+            piece, size, n = [], 0, n + 1
+        piece.append(line)
+        size += len(line)
+    if piece:
+        yield f"{stem}.part{n}.{ext}", b"".join(piece)
+
+
+def plan_parts(folder: Path, budget: int, with_attachments: bool):
+    """Group the export's files into zips that each fit under budget.
+
+    Returns (parts, too_big): each part is a list of (arcname, source) where source is bytes (a text
+    piece) or a Path (stored as-is); too_big lists attachments larger than one upload.
+    """
+    entries, too_big = [], []
+    texts = [folder / "README.txt", folder / "all_messages.txt", *sorted((folder / "channels").glob("*.txt"))]
+    for path in texts:
+        if path.exists():
+            for arc, data in _text_chunks(path, path.relative_to(folder).as_posix(), budget):
+                entries.append((arc, data, len(zlib.compress(data, 6)) + ENTRY_OVERHEAD))
+    if with_attachments and (folder / "attachments").is_dir():
+        for path in sorted((folder / "attachments").rglob("*")):
+            if not path.is_file():
+                continue
+            arc, size = path.relative_to(folder).as_posix(), path.stat().st_size + ENTRY_OVERHEAD
+            if size > budget:
+                too_big.append(arc)
+            else:
+                entries.append((arc, path, size))
+    parts, current, used = [], [], 0
+    for arc, source, size in entries:
+        if current and used + size > budget:
+            parts.append(current)
+            current, used = [], 0
+        current.append((arc, source))
+        used += size
+    if current:
+        parts.append(current)
+    return parts, too_big
+
+
+def write_zip(dest: Path, entries) -> None:
+    with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for arc, source in entries:
+            if isinstance(source, bytes):
+                zf.writestr(arc, source)
+            else:
+                stored = source.suffix.lower() in STORED_SUFFIXES
+                zf.write(source, arc, compress_type=zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED)
+
+
 @dataclass
 class Job:
     guild_id: int
@@ -117,6 +199,8 @@ class Job:
     task: asyncio.Task | None = None
 
 
+@app_commands.guild_only()
+@app_commands.default_permissions(manage_guild=True)
 class Archive(commands.GroupCog, group_name="archive", group_description="Export the server's chat history to files"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -293,7 +377,6 @@ class Archive(commands.GroupCog, group_name="archive", group_description="Export
 
     @app_commands.command(name="start", description="Export every message in this server to text files on the bot's host")
     @app_commands.describe(include_attachments="Download images and files too (can be large and slow). Off lists file names only")
-    @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def start(self, interaction: discord.Interaction, include_attachments: bool):
         job = self.jobs.get(interaction.guild_id)
@@ -315,7 +398,7 @@ class Archive(commands.GroupCog, group_name="archive", group_description="Export
             + self._summary(job), ephemeral=True)
 
     @app_commands.command(name="status", description="Show the progress of the current or last archive")
-    @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(manage_guild=True)
     async def status(self, interaction: discord.Interaction):
         job = self.jobs.get(interaction.guild_id)
         if not job:
@@ -323,7 +406,6 @@ class Archive(commands.GroupCog, group_name="archive", group_description="Export
         await interaction.response.send_message(self._summary(job), ephemeral=True)
 
     @app_commands.command(name="cancel", description="Stop the running archive (files written so far are kept)")
-    @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def cancel(self, interaction: discord.Interaction):
         job = self.jobs.get(interaction.guild_id)
@@ -331,6 +413,57 @@ class Archive(commands.GroupCog, group_name="archive", group_description="Export
             return await interaction.response.send_message("No archive is running.", ephemeral=True)
         job.task.cancel()
         await interaction.response.send_message("Cancelling the archive.", ephemeral=True)
+
+    @app_commands.command(name="download", description="Get an export as zip files (only you can see them)")
+    @app_commands.describe(export="Which export (newest by default)",
+                           include_attachments="Include downloaded attachments, if the export has them")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def download(self, interaction: discord.Interaction, export: str | None = None,
+                       include_attachments: bool = False):
+        exports = list_exports()
+        prefix = safe_name(interaction.guild.name, 40) + "_"
+        exports = [d for d in exports if d.name.startswith(prefix)]  # this server's only
+        folder = next((d for d in exports if d.name == export), None) if export else (exports[0] if exports else None)
+        if folder is None:
+            msg = "No finished exports yet — run `/archive start` first." if not export else "I can't find that export."
+            return await interaction.response.send_message(msg, ephemeral=True)
+        job = self.jobs.get(interaction.guild_id)
+        if job and job.folder == folder and job.task and not job.task.done():
+            return await interaction.response.send_message("That export is still running.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        limit = getattr(interaction.guild, "filesize_limit", 0) or 10 * 1024 * 1024
+        budget = int(limit * 0.95) - 4096
+        parts, too_big = await asyncio.to_thread(plan_parts, folder, budget, include_attachments)
+        if not parts:
+            return await interaction.followup.send("That export is empty.", ephemeral=True)
+        if len(parts) > MAX_PARTS:
+            host = os.getenv("ARCHIVE_HOST_DIR", str(ARCHIVE_DIR))
+            return await interaction.followup.send(
+                f"That would take {len(parts)} zip files of {limit // 1048576} MiB — too many to post. "
+                f"Grab it from the server instead: `{host.rstrip('/')}/{folder.name}`", ephemeral=True)
+        tmp = ARCHIVE_DIR / ".downloads" / uuid.uuid4().hex
+        tmp.mkdir(parents=True, exist_ok=True)
+        try:
+            total = len(parts)
+            for n, entries in enumerate(parts, 1):
+                name = f"{folder.name}.zip" if total == 1 else f"{folder.name}_part{n}of{total}.zip"
+                path = tmp / name
+                await asyncio.to_thread(write_zip, path, entries)
+                note = f"🗃️ **{folder.name}**" + (f" — part {n} of {total}" if total > 1 else "")
+                if n == total and too_big:
+                    note += f"\n⚠️ {len(too_big)} attachment(s) are bigger than one upload and were left out; they're in the folder on the server."
+                await interaction.followup.send(note, file=discord.File(path, filename=name), ephemeral=True)
+                path.unlink(missing_ok=True)
+        except discord.HTTPException as e:
+            await interaction.followup.send(f"Couldn't upload the zip: {e.text or e}", ephemeral=True)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    @download.autocomplete("export")
+    async def export_autocomplete(self, interaction: discord.Interaction, current: str):
+        prefix = safe_name(interaction.guild.name, 40) + "_"
+        return [app_commands.Choice(name=d.name, value=d.name) for d in list_exports()
+                if d.name.startswith(prefix) and current.lower() in d.name.lower()][:25]
 
 
 async def setup(bot: commands.Bot):

@@ -58,3 +58,49 @@ def test_outputs_merge_in_time_order(tmp_path):
     assert "#memes |" in all_lines[1]
     assert (tmp_path / "channels" / "general.txt").read_text().count("Nick") == 2
     assert "Messages: 3" in (tmp_path / "README.txt").read_text()
+
+
+def _export(tmp_path, all_text, attachments=()):
+    d = tmp_path / "Meme_Space_2026-12-29_2156"
+    (d / "channels").mkdir(parents=True)
+    (d / "README.txt").write_text("readme")
+    (d / "all_messages.txt").write_bytes(all_text)
+    (d / "channels" / "general.txt").write_text("general")
+    for name, data in attachments:
+        (d / "attachments" / "general").mkdir(parents=True, exist_ok=True)
+        (d / "attachments" / "general" / name).write_bytes(data)
+    return d
+
+
+def test_small_export_is_one_zip(tmp_path):
+    import zipfile
+    from cogs.archive import plan_parts, write_zip
+    d = _export(tmp_path, b"[x] a: hi\n" * 100, [("1_cat.png", b"png")])
+    parts, too_big = plan_parts(d, 1_000_000, with_attachments=False)
+    assert len(parts) == 1 and too_big == []
+    write_zip(tmp_path / "out.zip", parts[0])
+    names = zipfile.ZipFile(tmp_path / "out.zip").namelist()
+    assert names == ["README.txt", "all_messages.txt", "channels/general.txt"]
+    parts, _ = plan_parts(d, 1_000_000, with_attachments=True)
+    assert "attachments/general/1_cat.png" in [a for a, _ in parts[0]]
+
+
+def test_big_export_splits_and_text_survives(tmp_path):
+    import os
+    import zipfile
+    from cogs.archive import plan_parts, write_zip
+    lines = b"".join(f"[{i}] someone: {os.urandom(20).hex()}\n".encode() for i in range(5000))
+    d = _export(tmp_path, lines, [("2_big.mp4", os.urandom(80_000)), ("3_small.png", os.urandom(5_000))])
+    budget = 60_000
+    parts, too_big = plan_parts(d, budget, with_attachments=True)
+    assert too_big == ["attachments/general/2_big.mp4"] and len(parts) > 1
+    rebuilt = b""
+    for i, entries in enumerate(parts):
+        z = tmp_path / f"p{i}.zip"
+        write_zip(z, entries)
+        assert z.stat().st_size <= budget
+        with zipfile.ZipFile(z) as zf:
+            for n in sorted((n for n in zf.namelist() if n.startswith("all_messages")),
+                            key=lambda n: int(n.split("part")[1].split(".")[0])):
+                rebuilt += zf.read(n)
+    assert rebuilt == lines

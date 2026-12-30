@@ -38,7 +38,7 @@ SECTIONS = [
         "`/places` — post when DynamicMeme arrives at or leaves chosen places",
         "`/backup channel|now` — daily zip of the bot's data posted to a channel",
         "`/typingwatch add|remove|list` — call out someone who types for ages and never sends",
-        "`/archive start|status|cancel` — export every message to text files on the server (Administrator)",
+        "`/archive start|status|cancel|download` — export every message to text files, and download it as zips",
         "`/birthday setup` — birthday channel and time",
         "`/schedule-post` `/schedule-audio` — recurring posts and voice audio",
     ]),
